@@ -8,7 +8,8 @@ import { Road } from './road.js';
 import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
 import { buildTreeVariants } from './trees.js';
 import { Obstacles } from './obstacles.js';
-import { buildBridge, buildPowerLine, snowman, picketFence } from './details.js';
+import { buildBridge, buildPowerLine } from './details.js';
+import { placeVillage } from './props.js';
 
 const SNOW = 0xdde7f2;
 const SNOW_DIM = 0xb9c7da;
@@ -280,91 +281,7 @@ export class World {
     this.lampGlows = [];
     const glowTex = this._glowTexture();
 
-    const makeHouse = (x, z, rotY, scale, wallIdx) => {
-      const h = new THREE.Group();
-      const W = 6.2 * scale, D = 5 * scale, H = 2.6 * scale;
-      const walls = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), wallMats[wallIdx % wallMats.length]);
-      walls.position.y = H / 2;
-      h.add(walls);
-      // двускатная крыша (треугольная призма)
-      const roofGeo = new THREE.CylinderGeometry(D * 0.72, D * 0.72, W + 0.5, 3, 1);
-      roofGeo.rotateZ(Math.PI / 2);
-      roofGeo.rotateY(Math.PI / 6);
-      const roof = new THREE.Mesh(roofGeo, roofMat);
-      roof.position.y = H + D * 0.30;
-      h.add(roof);
-      // снег на крыше — чуть больше, белый, приподнят
-      const snowGeo = new THREE.CylinderGeometry(D * 0.75, D * 0.75, W + 0.7, 3, 1);
-      snowGeo.rotateZ(Math.PI / 2);
-      snowGeo.rotateY(Math.PI / 6);
-      const snow = new THREE.Mesh(snowGeo, snowMat);
-      snow.position.y = H + D * 0.30 + 0.13;
-      snow.scale.set(1, 1, 0.96);
-      h.add(snow);
-      // окна — тёплые
-      const winGeo = new THREE.PlaneGeometry(0.8 * scale, 0.7 * scale);
-      const nWin = 2 + Math.floor(Math.random() * 3);
-      for (let i = 0; i < nWin; i++) {
-        const w = new THREE.Mesh(winGeo, windowMat);
-        const side = i % 2 === 0 ? 1 : -1;
-        w.position.set(
-          side * (W / 2 + 0.02) * (i % 2 === 0 ? 1 : 1),
-          H * 0.55,
-          -D * 0.3 + (i / nWin) * D * 0.6
-        );
-        w.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-        // на торцах — по обеим сторонам фасада
-        if (i >= 2) {
-          w.position.set(-W * 0.3 + (i - 2) * W * 0.5, H * 0.55, D / 2 + 0.02);
-          w.rotation.y = 0;
-        }
-        h.add(w);
-      }
-      // труба
-      const ch = new THREE.Mesh(
-        new THREE.BoxGeometry(0.5, 1.3, 0.5),
-        new THREE.MeshStandardMaterial({ color: 0x3a3230, roughness: 1 })
-      );
-      ch.position.set(W * 0.28, H + D * 0.5, 0);
-      h.add(ch);
-      // двор: штакетник вокруг участка; снеговик у каждого третьего дома
-      h.add(picketFence(W / 2 + 3.0, D / 2 + 3.0));
-      if (wallIdx % 3 === 0) {
-        const sm = snowman(0.9);
-        sm.position.set(W / 2 + 1.9, 0, D / 2 + 1.4);
-        sm.rotation.y = -0.6;
-        h.add(sm);
-      }
-      h.position.set(x, this.road.heightAt(x, z) - 0.05, z);
-      h.rotation.y = rotY;
-      g.add(h);
-      return h;
-    };
-
-    // дома вдоль деревенской зоны
-    const count = 18;
-    for (let k = 0; k < count; k++) {
-      const t = lerp(vf + 0.015, vv - 0.015, k / (count - 1));
-      const i = Math.floor(t * this.road.n) % this.road.n;
-      const side = k % 2 === 0 ? 1 : -1;
-      const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
-      const d = side * (WORLD.roadHalfWidth + 7 + hash2(k, 2) * 5);
-      const x = this.road.x[i] + nx * d;
-      const z = this.road.z[i] + nz * d;
-      const rot = Math.atan2(-nx * side, -nz * side) + (hash2(k, 5) - 0.5) * 0.4;
-      makeHouse(x, z, rot, 0.9 + hash2(k, 8) * 0.35, k);
-    }
-
-    // редкие избы в лесу — тёплые огни среди ёлей
-    for (let k = 0; k < 4; k++) {
-      const t = 0.06 + k * 0.09 + hash2(k, 31) * 0.05;
-      const i = Math.floor(t * this.road.n) % this.road.n;
-      const side = k % 2 ? 1 : -1;
-      const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
-      const d = side * (WORLD.roadHalfWidth + 16 + hash2(k, 44) * 14);
-      const x = this.road.x[i] + nx * d, z = this.road.z[i] + nz * d;
-      makeHouse(x, z, Math.atan2(-nx, -nz), 0.85, k + 2);
-    }
+    // дома и избы — готовые модели (props.js, placeVillage после загрузки)
 
     // фонари вдоль деревни и на выходе из леса
     const lampMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.8, metalness: 0.6 });
@@ -420,6 +337,12 @@ export class World {
 
     this.group.add(g);
     this.village = g;
+    this.villageGroup = g;
+  }
+
+  // дома из готовых моделей (после загрузки ассетов)
+  placeModels(models) {
+    placeVillage(this.road, this.group, models);
   }
 
   // мост через замёрзшую реку, столбы с проводами вдоль деревни

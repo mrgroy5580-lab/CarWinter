@@ -558,27 +558,27 @@
   "buffers": [
     {
       "byteLength": 53356,
-      "uri": "scene.bin"
+      "uri": "House1.bin"
     }
   ],
   "images": [
     {
-      "uri": "textures/T_Decals1_baseColor.png"
+      "uri": "House1_T_Decals1_baseColor.png"
     },
     {
-      "uri": "textures/T_Unique_baseColor.png"
+      "uri": "House1_T_Unique_baseColor.png"
     },
     {
-      "uri": "textures/T_Trim_baseColor.png"
+      "uri": "House1_T_Trim_baseColor.png"
     },
     {
-      "uri": "textures/T_Wall_baseColor.png"
+      "uri": "House1_T_Wall_baseColor.png"
     },
     {
-      "uri": "textures/T_Roof_baseColor.png"
+      "uri": "House1_T_Roof_baseColor.png"
     },
     {
-      "uri": "textures/T_Underside_Roof_baseColor.png"
+      "uri": "House1_T_Underside_Roof_baseColor.png"
     }
   ],
   "materials": [

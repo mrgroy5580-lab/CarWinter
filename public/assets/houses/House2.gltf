@@ -91,12 +91,12 @@
   "buffers": [
     {
       "byteLength": 179400,
-      "uri": "scene.bin"
+      "uri": "House2.bin"
     }
   ],
   "images": [
     {
-      "uri": "textures/Material_baseColor.png"
+      "uri": "House2_Material_baseColor.png"
     }
   ],
   "materials": [

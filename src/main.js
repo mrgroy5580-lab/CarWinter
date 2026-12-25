@@ -9,6 +9,7 @@ import { Vehicle } from './vehicle.js';
 import { Interior } from './interior.js';
 import { Snow } from './snow.js';
 import { Minimap } from './minimap.js';
+import { loadHouseModels } from './props.js';
 import { Audio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
@@ -87,12 +88,14 @@ async function boot() {
   world = new World(scene, snowMats);
 
   setProgress(0.3, 'Знаки и валуны…');
-  const [signG, rockG] = await Promise.all([
+  const [signG, rockG, houses] = await Promise.all([
     settle(loadGLTF(PATHS.signs)),
     settle(loadGLTF(PATHS.rocks)),
+    settle(loadHouseModels()),
   ]);
   if (signG) world.placeSigns(new SignLibrary(signG.scene));
   if (rockG) world.placeRocks(prepareRocks(rockG.scene));
+  if (houses) world.placeModels(houses);
 
   setProgress(0.5, 'Загружаем машину…');
   vehicle = new Vehicle(scene, world.road, CAR_COLORS[0].hex);
