@@ -14,6 +14,10 @@ const BRIDGE_LIFT = 2.6;          // подъём полотна над осно
 const BRIDGE_T = 0.195;           // начало плоского участка моста (доля кольца)
 const BRIDGE_LEN = 12;            // длина плоского участка, сэмплов
 const RAMP = 14;                  // длина въезда/съезда, сэмплов
+// Озеро и холм внутри кольца (фаза 0 карты «Заречье»). Озеро — плоский лёд
+// на уровне lakeLevel, края плавно поднимаются к рельефу.
+export const LAKE = { x: -12, z: -33, R: 68 };
+const HILL = { x: -86, z: 50, r: 34, h: 16 };
 
 export class Road {
   constructor() {
@@ -31,6 +35,7 @@ export class Road {
 
     this._build();
     this._buildGrid();
+    this.lakeLevel = this._computeLakeLevel();
   }
 
   // ---- геометрия кольца -----------------------------------------------------
@@ -115,33 +120,10 @@ export class Road {
       if (!arr) this.grid.set(key, (arr = []));
       arr.push(i);
     }
-    // грубая сетка на весь мир — для точек далеко от дороги (O(1) fallback)
-    this.coarseCell = 128;
-    this.coarseOrigin = -1600;
-    this.coarseN = Math.ceil(3200 / this.coarseCell) + 1;
-    this.coarse = new Int32Array(this.coarseN * this.coarseN);
-    for (let cz = 0; cz < this.coarseN; cz++) {
-      for (let cx = 0; cx < this.coarseN; cx++) {
-        const px = this.coarseOrigin + (cx + 0.5) * this.coarseCell;
-        const pz = this.coarseOrigin + (cz + 0.5) * this.coarseCell;
-        let best = Infinity, bi = 0;
-        for (let i = 0; i < this.n; i++) {
-          const d = (this.x[i] - px) ** 2 + (this.z[i] - pz) ** 2;
-          if (d < best) { best = d; bi = i; }
-        }
-        this.coarse[cz * this.coarseN + cx] = bi;
-      }
-    }
   }
   _key(x, z) {
     return `${Math.floor(x / this.cell)}:${Math.floor(z / this.cell)}`;
   }
-  _coarseIdx(x, z) {
-    const cx = clamp(Math.floor((x - this.coarseOrigin) / this.coarseCell), 0, this.coarseN - 1);
-    const cz = clamp(Math.floor((z - this.coarseOrigin) / this.coarseCell), 0, this.coarseN - 1);
-    return this.coarse[cz * this.coarseN + cx];
-  }
-
   // Ближайший элемент сплайна: точка + проекция на сегмент (i → i+1).
   // Возвращает непрерывные {i, frac, t, d, dist} — высота интерполируется,
   // чтобы не было «ступенек» между сэмплами.
@@ -162,16 +144,15 @@ export class Road {
       }
     }
     if (bi < 0) {
-      // далеко от дороги — через грубую сетку, без проекции
-      const i = this._coarseIdx(x, z);
-      const dx = x - this.x[i], dz = z - this.z[i];
-      const nx = this.tanZ[i], nz = -this.tanX[i];
-      const d = dx * nx + dz * nz;
-      return {
-        i, frac: 0, t: i / this.n, d, side: Math.sign(d) || 1,
-        dist: Math.hypot(dx, dz),
-        hLerp: this.h[i], halfLerp: this.halfW[i],
-      };
+      // далеко от дороги (дальше сетки поиска): полный перебор сэмплов.
+      // Раньше здесь брали грубую сетку и боковое смещение без проекции —
+      // точка в сотнях метров от дороги получала «близкий» d и ложную высоту.
+      // (точно: окно по индексам давало ошибки там, где кольцо проходит дважды)
+      let bd = Infinity;
+      for (let k = 0; k < this.n; k++) {
+        const d2 = (this.x[k] - x) ** 2 + (this.z[k] - z) ** 2;
+        if (d2 < bd) { bd = d2; bi = k; }
+      }
     }
     // проекция на два соседних сегмента
     const n = this.n;
@@ -219,8 +200,58 @@ export class Road {
 
   // ---- высота земли ---------------------------------------------------------
   // Одна функция для меша и для рейкастов колёс.
+  // итоговая высота: базовый рельеф + озеро (плоский лёд) + холм
   heightAt(x, z) {
     const near = this.nearest(x, z);
+    let hh = this._baseHeight(x, z, near);
+    const d = Math.abs(near.d);
+    const half = near.halfLerp;
+    // холм первым, озеро поверх: лёд остаётся ровным
+    const hillW = smoothstep(half + 15, half + 40, d);
+    if (hillW > 0) {
+      const dx = x - HILL.x, dz = z - HILL.z;
+      hh += hillW * HILL.h * Math.exp(-(dx * dx + dz * dz) / (2 * HILL.r * HILL.r));
+    }
+    const roadW = smoothstep(half + 8, half + 22, d);
+    const lk = this._lakeWeight(x, z) * roadW;
+    if (lk > 0) hh = lerp(hh, this.lakeLevel, lk);
+    return hh;
+  }
+
+  // радиус озера в направлении угла th (неровный берег)
+  lakeR(th) {
+    return LAKE.R * (1 + 0.07 * Math.sin(3 * th + 1.1) + 0.05 * Math.sin(5 * th + 2.3));
+  }
+
+  // 1 — внутри льда, 0 — снаружи, плавно на берегу
+  _lakeWeight(x, z) {
+    const dx = x - LAKE.x, dz = z - LAKE.z;
+    const r2 = dx * dx + dz * dz;
+    if (r2 > (LAKE.R * 1.8) ** 2) return 0;
+    const rho = Math.sqrt(r2) / this.lakeR(Math.atan2(dz, dx));
+    return 1 - smoothstep(0.8, 1.5, rho);
+  }
+
+  lakeAt(x, z) {
+    return this._lakeWeight(x, z);
+  }
+
+  // средняя базовая высота под озером — уровень льда
+  _computeLakeLevel() {
+    let s = 0, c = 0;
+    for (let r = 0; r <= LAKE.R; r += 8) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const x = LAKE.x + Math.cos(a) * r, z = LAKE.z + Math.sin(a) * r;
+        s += this._baseHeight(x, z, this.nearest(x, z));
+        c++;
+      }
+    }
+    return s / c;
+  }
+
+  // базовый рельеф (без озера и холма)
+  _baseHeight(x, z, near) {
     const d = Math.abs(near.d);
     const half = near.halfLerp;
     const axisH = near.hLerp;
@@ -278,7 +309,9 @@ export class Road {
     const d = Math.abs(near.d);
     const half = near.halfLerp;
     let type;
-    if (d < half - 0.35) {
+    if (this._lakeWeight(x, z) > 0.5) type = 'ice';
+    else if (this.riverMask[near.i] > 0.5 && d > half + 0.8 && d < 40) type = 'ice';
+    else if (d < half - 0.35) {
       // на проезжей: колея / укатанный / лёд лоскутами
       const inRut = Math.abs(Math.abs(d) - WORLD.rutOffset) < 0.22;
       const cell = hash2(Math.floor(near.t * 420), inRut ? 3 : 5);
