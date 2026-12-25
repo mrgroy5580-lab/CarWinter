@@ -17,7 +17,7 @@ const BRIDGE_LEN = 12;            // длина плоского участка,
 const RAMP = 14;                  // длина въезда/съезда, сэмплов
 // Озеро и холм внутри кольца (фаза 0 карты «Заречье»). Озеро — плоский лёд
 // на уровне lakeLevel, края плавно поднимаются к рельефу.
-export const LAKE = { x: -12, z: -33, R: 68 };
+export const LAKE = { x: 780, z: 260, R: 68 };   // озеро на схеме (docs/map-full.md)
 const HILL = { x: -86, z: 50, r: 34, h: 16 };
 
 export class Road {
@@ -43,6 +43,7 @@ export class Road {
     this.segClosed.fill(1);
 
     this.total = N;                    // всего сэмплов (кольцо + открытые сегменты)
+    this.segs = [{ id: 'ring', start: 0, end: N - 1 }]; // границы сегментов по индексам
     this.zoneIdx = new Uint8Array(N);  // код зоны сэмпла (индекс в ZONE_NAMES)
     this._build();
     this._appendSegments(OPEN_SEGMENTS);
@@ -129,6 +130,9 @@ export class Road {
       count += pts.length;
     }
     const total = count;
+    for (const { def, pts, start } of parts) {
+      this.segs.push({ id: def.id, start, end: start + pts.length - 1 });
+    }
     const grow = (arr, Ctor) => {
       const out = new Ctor(total);
       out.set(arr.subarray ? arr.subarray(0, base) : arr);

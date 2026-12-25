@@ -239,11 +239,16 @@ export class World {
     let attempts = 0;
     while (spots.length < target && attempts < target * 14) {
       attempts++;
+      // 30% точек — вдоль трассы (лес), остальные — вдоль кольца
+      const hw = this.road.segs.find((s) => s.id === 'highway');
+      const onHw = hw && Math.random() < 0.3;
       const t = Math.random();
-      const zone = this.road.zoneAt(t);
+      const zone = onHw ? 'forest' : this.road.zoneAt(t);
       const dens = zone === 'forest' ? 1 : zone === 'village' ? 0.10 : 0.45;
       if (Math.random() > dens) continue;
-      const i = Math.floor(t * this.road.n) % this.road.n;
+      const i = onHw
+        ? hw.start + Math.floor(Math.random() * (hw.end - hw.start + 1))
+        : Math.floor(t * this.road.n) % this.road.n;
       const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
       const side = Math.random() < 0.5 ? -1 : 1;
       const d = side * (WORLD.roadHalfWidth + 5 + Math.pow(Math.random(), 1.1) * 140);
@@ -370,11 +375,12 @@ export class World {
 
   // дома из готовых моделей (после загрузки ассетов)
   placeModels(models) {
+    const village = this.road.segs.find((s) => s.id === 'village_road');
     placeVillage(this.road, this.group, models, {
       glowTex: this._glowTexture(),
       lampGlows: this.lampGlows,
       onCount: (k) => console.info('дома:', k),
-    });
+    }, village);
   }
 
   // мост через замёрзшую реку, столбы с проводами вдоль деревни

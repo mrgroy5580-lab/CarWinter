@@ -143,8 +143,9 @@ function pathStrip(road, cx, cz, ux, uz, s0, s1, width, mat) {
 }
 
 // ---------------------------------------------------------- деревня -------
-export function placeVillage(road, group, models, ctx = {}) {
-  const [vf, vv] = WORLD.zones.village;
+// range — сегмент посёлка {start, end} (индексы сэмплов); дома — по обе стороны
+export function placeVillage(road, group, models, ctx = {}, range) {
+  const vStart = range.start, vEnd = range.end;
   const N = road.n;
   const hw = WORLD.roadHalfWidth;
   const mats = makeMats(ctx.glowTex);
@@ -168,10 +169,11 @@ export function placeVillage(road, group, models, ctx = {}) {
   let houseCount = 0;
   rows.forEach((row, r) => {
     let k = 0;
-    for (let t = vf + 0.012 + (r * 0.5) * row.step; t < vv - 0.012; t += row.step, k++) {
+    // шаг в сэмплах (~2 м на сэмпл), сдвиг рядов — как у кольца
+    const stepS = Math.max(1, Math.round(row.step * WORLD.samples));
+    for (let i = vStart + 4 + r * 4; i < vEnd - 4; i += stepS, k++) {
       if (hash2(k * 7.1 + r * 13, r + 3) < row.skip) continue;
       const side = (k + r) % 2 === 0 ? 1 : -1;
-      const i = Math.floor(t * N) % N;
       const [nx, nz] = normalAt(i);
       const d = row.d + (hash2(k, r + 17) - 0.5) * 3.2;
       const cx = road.x[i] + nx * side * d, cz = road.z[i] + nz * side * d;
@@ -256,7 +258,7 @@ export function placeVillage(road, group, models, ctx = {}) {
 
   // остановка у въезда в деревню — открытой стороной к дороге
   if (models.bus) {
-    const i = Math.floor((vf - 0.008) * N) % N;
+    const i = vStart + 1;   // остановка у начала посёлка
     const [nx, nz] = normalAt(i);
     const off = hw + 2.6;
     put(models.bus, road.x[i] + nx * off, road.z[i] + nz * off,
