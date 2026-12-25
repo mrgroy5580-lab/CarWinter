@@ -85,6 +85,50 @@
   #loading.hidden { opacity: 0; pointer-events: none; }
   #loading .bar { width: 220px; height: 2px; background: #172231; margin-top: 16px; }
   #loading .bar i { display: block; height: 100%; width: 0%; background: var(--amber); transition: width .3s; }
+
+  /* ---------- пауза (ESC) ---------- */
+  #pause {
+    position: fixed; inset: 0; z-index: 44; display: flex; align-items: center; justify-content: center;
+    background: rgba(4, 7, 12, .62); backdrop-filter: blur(3px);
+  }
+  #pause.hidden { display: none; }
+  #pause .pbox {
+    min-width: 300px; padding: 34px 40px 26px; text-align: center;
+    background: rgba(12, 18, 27, .88); border: 1px solid rgba(143, 180, 216, .18);
+    border-radius: 3px; box-shadow: 0 0 60px rgba(0, 0, 0, .6);
+  }
+  #pause .ptitle {
+    font-size: 15px; letter-spacing: .5em; text-indent: .5em; color: var(--cold);
+    text-transform: uppercase; margin-bottom: 26px;
+  }
+  .pbtn {
+    display: block; width: 100%; margin: 0 0 12px; padding: 13px 18px;
+    font: inherit; font-size: 14px; letter-spacing: .18em; text-transform: uppercase;
+    color: #0b0e13; background: var(--amber); border: none; border-radius: 2px; cursor: pointer;
+    transition: filter .2s, box-shadow .2s;
+  }
+  .pbtn:hover { filter: brightness(1.12); box-shadow: 0 0 26px rgba(255, 180, 84, .35); }
+  .pbtn.ghost { background: transparent; color: #cfd9e4; border: 1px solid rgba(207, 217, 228, .35); }
+  .pbtn.ghost:hover { border-color: var(--amber); color: var(--amber); }
+  #pause .hint-foot { margin-top: 14px; font-size: 11px; color: #5b6c7f; letter-spacing: .12em; }
+
+  /* ---------- подсказка управления (скрываемая) ---------- */
+  #hintBtn {
+    position: fixed; left: 18px; top: 16px; z-index: 31; font: inherit; font-size: 11.5px;
+    letter-spacing: .14em; text-transform: uppercase; color: #9fb3c8; cursor: pointer;
+    background: rgba(8, 12, 18, .5); border: 1px solid rgba(143, 180, 216, .22);
+    padding: 5px 10px; border-radius: 2px; transition: opacity .3s, color .2s;
+  }
+  #hintBtn:hover { color: var(--amber); border-color: var(--amber); }
+  #hintBtn.dim { opacity: .35; pointer-events: none; }
+  #ctrlHint {
+    position: fixed; left: 18px; top: 52px; z-index: 31; pointer-events: none;
+    display: grid; grid-template-columns: auto auto; gap: 4px 14px; padding: 12px 16px;
+    background: rgba(8, 12, 18, .58); backdrop-filter: blur(4px); border-radius: 2px;
+    font-size: 12px; color: #93a5b8; letter-spacing: .05em;
+  }
+  #ctrlHint.hidden { display: none; }
+  #ctrlHint b { color: #d9e3ee; font-weight: 600; text-align: right; }
 </style>
 </head>
 <body>
@@ -107,12 +151,34 @@
     <b>V</b><span>вид из салона / 3-е лицо</span>
     <b>X · C</b><span>дворники · печка</span>
     <b>L · R</b><span>допсвет · радио</span>
+    <b>ESC</b><span>пауза · возрождение · меню</span>
+    <b>H</b><span>скрыть / показать подсказку</span>
   </div>
   <div class="hint-foot">клавиатура и геймпад поддерживаются · звук включится при старте</div>
 </div>
 
 <div id="hints"></div>
 <div id="status"></div>
+<button id="hintBtn">Скрыть управление · H</button>
+<div id="ctrlHint">
+  <b>W / S</b><span>газ · тормоз</span>
+  <b>A / D</b><span>руль</span>
+  <b>Пробел</b><span>ручник</span>
+  <b>Shift / Ctrl</b><span>КПП ↑ ↓</span>
+  <b>F · G · Tab</b><span>привод · ряд · ABS</span>
+  <b>V · X · C · L · R</b><span>вид · дворники · печка · свет · радио</span>
+  <b>ESC</b><span>пауза</span>
+</div>
+
+<div id="pause" class="hidden">
+  <div class="pbox">
+    <div class="ptitle">Пауза</div>
+    <button class="pbtn" id="resumeBtn">Продолжить</button>
+    <button class="pbtn" id="respawnBtn">Возродить</button>
+    <button class="pbtn ghost" id="quitBtn">Выйти в меню</button>
+    <div class="hint-foot">ESC — продолжить</div>
+  </div>
+</div>
 
 <script type="module" src="/src/main.js"></script>
 </body>

@@ -4,6 +4,7 @@
 // ============================================================================
 
 import * as THREE from 'three';
+import { createHeadlight, createRoofLight, createTailLight } from './lighting.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { PHYS } from './config.js';
 import { clamp, lerp, smoothstep, damp } from './utils.js';
@@ -242,22 +243,22 @@ export class Vehicle {
   // =====================================================================
   _setupLights() {
     const g = this.bodyGroup;
+    // фары: тёплые ~3000K SpotLight + объёмный конус-луч (lighting.js)
     this.headlights = [];
+    this.lightCones = [];
     for (const sx of [-0.62, 0.62]) {
-      const sl = new THREE.SpotLight(0xffe0ac, 0, 100, 0.46, 0.55, 1.3);
-      sl.position.set(sx, 0.0, 2.1);
-      sl.target.position.set(sx * 2.6, -2.2, 40);
-      g.add(sl, sl.target);
-      this.headlights.push(sl);
+      const hl = createHeadlight({ color: 3000, intensity: 1400, range: 90, spread: 0.42 });
+      hl.position.set(sx, 0.0, 2.1);
+      g.add(hl);
+      this.headlights.push(hl.userData.spot);
+      this.lightCones.push(hl.userData.cone);
     }
-    this.roofLights = [];
-    for (const sx of [-0.45, -0.15, 0.15, 0.45]) {
-      const sl = new THREE.SpotLight(0xd8e8ff, 0, 150, 0.40, 0.5, 1.25);
-      sl.position.set(sx, 0.95, 1.55);
-      sl.target.position.set(sx * 3, -1.8, 55);
-      g.add(sl, sl.target);
-      this.roofLights.push(sl);
-    }
+    // крышевой LED-бар: один мягкий ~6500K spot + конус
+    const roof = createRoofLight({ color: 6500, intensity: 1900, range: 60, spread: 0.36 });
+    roof.position.set(0, 0.95, 1.55);
+    g.add(roof);
+    this.roofLights = [roof.userData.spot];
+    this.roofCones = [roof.userData.cone];
     // фары — светящиеся «блинчики»
     this.lampMats = [];
     for (const sx of [-0.62, 0.62]) {
@@ -268,7 +269,7 @@ export class Vehicle {
       g.add(lamp);
       this.lampMats.push(m);
     }
-    // стоп-габариты
+    // стоп-габариты: красный PointLight + свечение на корпусе
     this.tailMat = new THREE.MeshBasicMaterial({ color: 0x4a0a06 });
     this.tailGlows = [];
     for (const sx of [-0.7, 0.7]) {
@@ -286,33 +287,10 @@ export class Vehicle {
       glow.position.set(sx * 0.9, -0.52, -3.1);
       g.add(glow);
       this.tailGlows.push(glow);
+      const tail = createTailLight({ intensity: 4, range: 12 });
+      tail.position.set(sx, 0.0, -2.3);
+      g.add(tail);
     }
-    // объёмные лучи фар
-    this.lightCones = [];
-    for (const sx of [-0.62, 0.62]) {
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(4.0, 30, 16, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: 0xffe6bc, transparent: true, opacity: 0.045,
-          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-        })
-      );
-      cone.rotation.x = -Math.PI / 2;
-      cone.position.set(sx, -0.35, 2.1 + 15);
-      g.add(cone);
-      this.lightCones.push(cone);
-    }
-    const roofCone = new THREE.Mesh(
-      new THREE.ConeGeometry(6.5, 44, 16, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xdceaff, transparent: true, opacity: 0,
-        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-      })
-    );
-    roofCone.rotation.x = -Math.PI / 2;
-    roofCone.position.set(0, 0.6, 1.55 + 22);
-    g.add(roofCone);
-    this.roofCone = roofCone;
   }
 
   _blobShadow() {
@@ -524,19 +502,27 @@ export class Vehicle {
       const vLong = this._wheelLongVel(w, fwdX, fwdZ, rgtX, rgtZ);
       const vLat = this._wheelLatVel(w, fwdX, fwdZ, rgtX, rgtZ);
 
+      // --- система колеса: переднее повёрнуто на угол руля δ ---
+      // Скольжение считается ОТНОСИТЕЛЬНО плоскости колеса, иначе
+      // руль не даёт боковой силы.
+      const delta = w.front ? this.steerAngle : 0;
+      const cd = Math.cos(delta), sd = Math.sin(delta);
+      const vH = vLong * cd + vLat * sd;   // вдоль колеса
+      const vW = vLat * cd - vLong * sd;   // поперёк (вправо от колеса)
+
       // проскальзывание от текущего вращения
-      let kappa = (w.omega * PHYS.wheelRadius - vLong) / Math.max(Math.abs(vLong), 1.2);
+      let kappa = (w.omega * PHYS.wheelRadius - vH) / Math.max(Math.abs(vH), 1.2);
       // ABS: ограничиваем блокировку
       if (absOn && Tbrake > 0 && this.input.brake > 0.05 && Math.abs(kappa) > PHYS.absThreshold) {
         Tbrake *= 0.22;
       }
 
-      // --- целевые силы контакта (по текущему κ и углу сноса) ---
+      // --- целевые силы контакта в системе колеса ---
       const k0 = PHYS.longPeakSlip;
       let FlT = FmaxL * longCurve(kappa / k0);
-      FlT -= surf.roll * Fz * Math.tanh(vLong * 2.0);
+      FlT -= surf.roll * Fz * Math.tanh(vH * 2.0);
 
-      const alpha = Math.atan2(vLat, Math.max(Math.abs(vLong), 0.4));
+      const alpha = Math.atan2(vW, Math.max(Math.abs(vH), 0.4));
       const a0 = PHYS.latPeakSlip * (surf.type === 'ice' ? 2.0 : surf.type === 'deep' ? 1.5 : 1);
       let FtT = -FmaxT * slipCurve(alpha / a0);
 
@@ -547,31 +533,32 @@ export class Vehicle {
       // глубокий снег — вязкое удержание
       if (surf.type === 'deep') {
         const dragK = (0.8 + this.sink * 3.2) * (0.4 + surf.depth) * 750;
-        FlT -= dragK * Math.tanh(vLong * 1.4);
-        FtT -= dragK * 0.7 * Math.tanh(vLat * 1.4);
+        FlT -= dragK * Math.tanh(vH * 1.4);
+        FtT -= dragK * 0.7 * Math.tanh(vW * 1.4);
       }
 
-      // Релаксация силы шины (длина свободного хода): гасит жёсткую
-      // связь «колесо ↔ корпус» на подшагах, шина по-настоящему не
-      // меняет силу мгновенно.
-      if (w.Flx === undefined) { w.Flx = 0; w.Fty = 0; }
-      const tau = clamp(0.45 / Math.max(Math.abs(vLong), 2.5), dt, 0.12);
+      // Релаксация силы шины (длина свободного хода) — в системе колеса
+      if (w.Flw === undefined) { w.Flw = 0; w.Ftw = 0; }
+      const tau = clamp(0.45 / Math.max(Math.abs(vH), 2.5), dt, 0.12);
       const relax = 1 - Math.exp(-dt / tau);
-      w.Flx += (FlT - w.Flx) * relax;
-      w.Fty += (FtT - w.Fty) * relax;
-      const Fl = w.Flx;
-      const Ft = w.Fty;
+      w.Flw += (FlT - w.Flw) * relax;
+      w.Ftw += (FtT - w.Ftw) * relax;
+      const Flw = w.Flw, Ftw = w.Ftw;
+
+      // поворот силы из системы колеса в систему кузова
+      const Ff = Flw * cd - Ftw * sd;   // вперёд
+      const Fr = Flw * sd + Ftw * cd;   // вправо
 
       // --- вращение колеса: тяга − тормоз − реакция дороги ---
       const I = PHYS.wheelInertia;
-      let Tnet = Tdrive - Fl * PHYS.wheelRadius;
+      let Tnet = Tdrive - Flw * PHYS.wheelRadius;
       if (Tbrake > 0) {
         const dStop = (Tbrake * dt) / I;
         if (Math.abs(w.omega) <= dStop && Math.abs(Tdrive) < 1) {
           w.omega = 0;
           Tnet = 0;
         } else {
-          Tnet -= Tbrake * Math.sign(w.omega || vLong || 1);
+          Tnet -= Tbrake * Math.sign(w.omega || vH || 1);
         }
       }
       const omegaPrev = w.omega;
@@ -583,12 +570,12 @@ export class Vehicle {
       // к моментам корпуса
       Mpitch += Fz * w.z;
       Mroll += -Fz * w.x;
-      Myaw += w.z * Ft - w.x * Fl;
-      Flong += Fl;
-      Flat += Ft;
+      Myaw += w.z * Fr - w.x * Ff;
+      Flong += Ff;
+      Flat += Fr;
 
       w.spinAngle += w.omega * dt;
-      w._Fl = Fl; w._Ft = Ft;
+      w._Fl = Ff; w._Ft = Fr;
     }
 
     // моменты от сил в плоскости (высота центра масс)
@@ -827,10 +814,10 @@ export class Vehicle {
     const headVis = this.lightsOn;
     for (const sl of this.headlights) sl.intensity = headI;
     for (const m of this.lampMats) m.color.setHex(headVis ? 0xfff3d2 : 0x1a1a18);
-    for (const cone of this.lightCones) cone.material.opacity = headVis ? 0.05 : 0;
+    for (const cone of this.lightCones) cone.material.opacity = headVis ? 0.16 : 0;
     const roofI = this.roofOn ? 1900 : 0;
     for (const sl of this.roofLights) sl.intensity = roofI;
-    this.roofCone.material.opacity = this.roofOn ? 0.045 : 0;
+    for (const cone of this.roofCones) cone.material.opacity = this.roofOn ? 0.12 : 0;
 
     const braking = this.input.brake > 0.05 || this.input.handbrake;
     this.tailMat.color.setHex(braking ? 0xff2a14 : 0x5a0e08);

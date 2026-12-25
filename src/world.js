@@ -11,21 +11,23 @@ const SNOW = 0xdde7f2;
 const SNOW_DIM = 0xb9c7da;
 
 export class World {
-  constructor(scene) {
+  constructor(scene, snow) {
     this.scene = scene;
+    this.snow = snow;            // SnowMaterials — детальный снег
     this.road = new Road();
     this.group = new THREE.Group();
     scene.add(this.group);
 
+    this.groundMat = snow.make({ uvScale: 0.016 });
+    this.ribbonMat = snow.make({ uvScale: 0.16, uvAlong: true });
+
     this._sky();
-    this._lights();
     this._terrain();
     this._roadRibbon();
     this._mountains();
     this._trees();
     this._village();
     this._guardrails();
-    this._signs();
   }
 
   // ---------------------------------------------------------------- небо
@@ -72,46 +74,33 @@ export class World {
     this.scene.fog = new THREE.FogExp2(0x0d1420, WORLD.fogDensity);
   }
 
-  // ---------------------------------------------------------------- свет
-  _lights() {
-    const hemi = new THREE.HemisphereLight(0x33456a, 0x0a0e14, 0.55);
-    this.group.add(hemi);
-
-    const moon = new THREE.DirectionalLight(0x9dbbe6, 0.55);
-    moon.position.set(-180, 260, -140);
-    this.group.add(moon);
-
-    const amb = new THREE.AmbientLight(0x1a2334, 0.7);
-    this.group.add(amb);
-  }
-
   // ---------------------------------------------------------------- рельеф
   _terrain() {
     const EXT = 900;      // половина территории, м
-    const SEG = 420;      // клеток
-    const step = (EXT * 2) / SEG;
+    const SEG = 460;      // клеток (плотнее — читаются сугробы)
     const geo = new THREE.PlaneGeometry(EXT * 2, EXT * 2, SEG, SEG);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
+    const aRoad = new Float32Array(pos.count);   // вне дороги → 0 (суровый снег)
     const c = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
-      const y = this.road.heightAt(x, z);
-      pos.setY(i, y);
-      // лёгкая вариация цвета снега
+      // высота строго из Road.heightAt — совпадает с лентой дороги и физикой;
+      // мелкая детализация сугробов живёт в шейдере снега (normal/MR-карты)
+      pos.setY(i, this.road.heightAt(x, z));
       const v = fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5;
       const tint = 0.92 + v * 0.10;
       c.setHex(SNOW).multiplyScalar(tint);
       colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      aRoad[i] = 0;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aRoad', new THREE.BufferAttribute(aRoad, 1));
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.96, metalness: 0.0,
-    });
-    this.terrain = new THREE.Mesh(geo, mat);
-    this.terrain.receiveShadow = false;
+    this.terrain = new THREE.Mesh(geo, this.groundMat);
+    this.terrain.receiveShadow = true;
+    this.terrain.castShadow = false;
     this.group.add(this.terrain);
   }
 
@@ -127,6 +116,7 @@ export class World {
     const cols = lateral.length;
     const verts = new Float32Array(N * cols * 3);
     const colors = new Float32Array(N * cols * 3);
+    const aRoad = new Float32Array(N * cols);
     const idx = [];
     const c = new THREE.Color();
     for (let i = 0; i < N; i++) {
@@ -149,6 +139,8 @@ export class World {
         if (hash2(i * 0.37, j * 1.7) > 0.985) shade *= 0.9; // крапины
         c.multiplyScalar(shade);
         colors[k] = c.r; colors[k + 1] = c.g; colors[k + 2] = c.b;
+        // маска «укатанная колея» для глянца/отражения света в шейдере
+        aRoad[i * cols + j] = Math.max(inRut, onRoad * 0.35);
       }
     }
     for (let i = 0; i < N; i++) {
@@ -162,13 +154,12 @@ export class World {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aRoad', new THREE.BufferAttribute(aRoad, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.94, metalness: 0,
-      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    });
+    const mat = this.ribbonMat;
     this.ribbon = new THREE.Mesh(geo, mat);
+    this.ribbon.receiveShadow = true;
     this.group.add(this.ribbon);
   }
 
@@ -546,34 +537,62 @@ export class World {
   }
 
   // ---------------------------------------------------------------- знаки
-  _signs() {
-    const matPole = new THREE.MeshStandardMaterial({ color: 0x8a929a, roughness: 0.7, metalness: 0.5 });
-    const matSign = new THREE.MeshStandardMaterial({ color: 0xd8dce0, roughness: 0.8 });
-    const matMark = new THREE.MeshBasicMaterial({ color: 0x1a1c1e });
-    const ts = [0.12, 0.34, 0.55, 0.78, 0.9];
-    for (const t of ts) {
+  // Настоящие дорожные знаки из RoadSign.gltf (SignLibrary). Лицо — к дороге.
+  placeSigns(lib) {
+    if (!lib) return;
+    const wanted = [
+      ['Stop', 0.10], ['SL60', 0.27], ['Give_way_thai', 0.42],
+      ['Turn_left', 0.58], ['SL40', 0.74], ['Roundabout', 0.89],
+    ];
+    let k = 0;
+    const names = new Set(lib.names());
+    for (const [name, t] of wanted) {
+      if (!names.has(name)) continue;
       const i = Math.floor(t * this.road.n) % this.road.n;
-      const side = hash2(t * 57, 2) < 0.5 ? -1 : 1;
+      const side = (k++ % 2 === 0) ? -1 : 1;
       const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
-      const d = side * (WORLD.roadHalfWidth + 1.1);
+      const d = side * (WORLD.roadHalfWidth + 1.4);
       const x = this.road.x[i] + nx * d, z = this.road.z[i] + nz * d;
-      const y = this.road.heightAt(x, z);
-      const g = new THREE.Group();
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 5), matPole);
-      pole.position.y = 0.8;
-      g.add(pole);
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.03), matSign);
-      plate.position.y = 1.85;
-      g.add(plate);
-      const mark = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.3, 0.04), matMark);
-      mark.position.set(0, 1.9, 0.01);
-      g.add(mark);
-      const mark2 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.04), matMark);
-      mark2.position.set(0.08, 1.78, 0.01);
-      g.add(mark2);
-      g.position.set(x, y, z);
-      g.rotation.y = Math.atan2(this.road.tanX[i], this.road.tanZ[i]) + (side > 0 ? 0 : Math.PI);
-      this.group.add(g);
+      const sign = lib.create(name, {
+        height: 2.3,
+        // лицо знака смотрит на проезжую часть: обратно к оси дороги
+        faceTo: { x: -side * nx, z: -side * nz },
+      });
+      if (!sign) continue;
+      sign.position.set(x, this.road.heightAt(x, z), z);
+      sign.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.group.add(sign);
+    }
+  }
+
+  // ---------------------------------------------------------------- валуны
+  // Прототип из snow_and_rocks_material.glb: нормируем размер и разбрасываем
+  // по обочинам/целине (часть — наполовину в снегу).
+  placeRocks(parts, count = 46) {
+    if (!parts || !parts.length) return;
+    const proto = new THREE.Group();
+    for (const p of parts) proto.add(p);
+    proto.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(proto);
+    const size = box.getSize(new THREE.Vector3());
+    const norm = 1.3 / (Math.max(size.x, size.y, size.z) || 1);
+    proto.scale.setScalar(norm);
+    proto.position.set(-(box.min.x + box.max.x) / 2 * norm, -box.min.y * norm, -(box.min.z + box.max.z) / 2 * norm);
+    for (let k = 0; k < count; k++) {
+      const t = hash2(k * 1.91, 31);
+      const i = Math.floor(t * this.road.n) % this.road.n;
+      const side = hash2(k * 3.7, 11) < 0.5 ? -1 : 1;
+      const off = WORLD.roadHalfWidth + 2.5 + hash2(k * 5.3, 17) * 26;
+      const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
+      const x = this.road.x[i] + nx * side * off, z = this.road.z[i] + nz * side * off;
+      const s = 0.45 + hash2(k * 2.3, 5) * 1.3;
+      const r = new THREE.Group();
+      r.add(proto.clone(true));
+      r.scale.setScalar(s);
+      r.rotation.y = hash2(k * 7.1, 3) * Math.PI * 2;
+      r.position.set(x, this.road.heightAt(x, z) - 0.25 * s, z);
+      r.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.group.add(r);
     }
   }
 

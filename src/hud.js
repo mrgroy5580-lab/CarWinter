@@ -1,5 +1,6 @@
 // ============================================================================
-// HUD: стартовое меню, всплывающие подсказки (гаснут), статусы переключателей.
+// HUD: стартовое меню, пауза (ESC), скрываемая подсказка управления,
+// всплывающие подсказки (гаснут), статусы переключателей.
 // ============================================================================
 
 import { CAR_COLORS } from './config.js';
@@ -9,7 +10,14 @@ export class Hud {
     this.menu = document.getElementById('menu');
     this.hintsEl = document.getElementById('hints');
     this.statusEl = document.getElementById('status');
+    this.pauseEl = document.getElementById('pause');
+    this.ctrlEl = document.getElementById('ctrlHint');
+    this.hintBtn = document.getElementById('hintBtn');
     this.onStart = onStart;
+    this.onResume = null;
+    this.onRespawn = null;
+    this.onQuit = null;
+    this.onColor = null;
     this.color = CAR_COLORS[0].hex;
 
     // свайпы цвета
@@ -29,15 +37,34 @@ export class Hud {
     });
 
     document.getElementById('startBtn').onclick = () => {
-      this.menu.classList.add('hidden');
-      onStart?.();
+      this.hideMenu();
+      this.onStart?.();
     };
+    document.getElementById('resumeBtn').onclick = () => this.onResume?.();
+    document.getElementById('respawnBtn').onclick = () => this.onRespawn?.();
+    document.getElementById('quitBtn').onclick = () => this.onQuit?.();
+    this.hintBtn.onclick = () => this.toggleHint();
 
     this._hints = [];
     this._status = new Map();
+    this.setHintVisible(true);
   }
 
   hideMenu() { this.menu.classList.add('hidden'); }
+  showMenu() { this.menu.classList.remove('hidden'); }
+
+  // ---- пауза ----
+  showPause(on) {
+    this.pauseEl.classList.toggle('hidden', !on);
+    this.hintBtn.classList.toggle('dim', on);
+  }
+
+  // ---- подсказка управления (скрывается кнопкой или клавишей H) ----
+  setHintVisible(on) {
+    this.ctrlEl.classList.toggle('hidden', !on);
+    this.hintBtn.textContent = on ? 'Скрыть управление · H' : 'Управление · H';
+  }
+  toggleHint() { this.setHintVisible(this.ctrlEl.classList.contains('hidden')); }
 
   // подсказка с авто-скрытием
   hint(text, dur = 6000) {
@@ -53,6 +80,11 @@ export class Hud {
       const old = this._hints.shift();
       old.el.remove();
     }
+  }
+
+  clearHints() {
+    for (const h of this._hints) h.el.remove();
+    this._hints = [];
   }
 
   // статус-строка справа (переключатели), гаснет

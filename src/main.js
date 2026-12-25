@@ -12,6 +12,11 @@ import { Audio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
 import { clamp, damp, lerp, smoothstep } from './utils.js';
+import { PATHS, loadGLTF, SignLibrary, prepareRocks } from './assets.js';
+import { SnowMaterials } from './snowmat.js';
+import { Trails } from './trails.js';
+import { Effects } from './effects.js';
+import { setupLights } from './lighting.js';
 
 const app = document.getElementById('app');
 const loadBar = document.getElementById('loadBar');
@@ -27,6 +32,8 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -34,30 +41,60 @@ scene.background = new THREE.Color(0x0a0f18);
 const camera = new THREE.PerspectiveCamera(CAM.fovChase, innerWidth / innerHeight, 0.1, 3000);
 
 // ---------- состояние ----------
-let world, vehicle, interior, snow, hud;
+let world, vehicle, interior, snow, hud, snowMats, trails, effects, lights;
 const audio = new Audio();
 const controls = new Controls();
 let started = false;
+let paused = false;
+let timers = [];
 let viewMode = 'interior';   // 'interior' | 'chase'
 const chasePos = new THREE.Vector3();
 const chaseLook = new THREE.Vector3();
 let wiperSndT = 0;
 
+// направления для бликов снега (к источнику света, мировые координаты)
+const MOON_DIR = new THREE.Vector3(-60, 90, -40).normalize();
+const _headDir = new THREE.Vector3();
+const _moonPos = new THREE.Vector3(-60, 90, -40);
+// поверхности → тип следа (см. trails.js)
+const TRACK_OF = { rut: 'packed', packed: 'packed', ice: 'ice', deep: 'deep', shoulder: 'deep' };
+
+const settle = (p) => p.catch((e) => { console.warn('Ассет не загружен:', e); return null; });
+
 // ---------- загрузка ----------
 async function boot() {
-  setProgress(0.1, 'Строим дорогу…');
-  world = new World(scene);
-  setProgress(0.45, 'Загружаем машину…');
+  setProgress(0.05, 'Свет и снег…');
+  lights = setupLights(scene);
+  snowMats = new SnowMaterials();
+
+  setProgress(0.12, 'Строим дорогу…');
+  world = new World(scene, snowMats);
+
+  setProgress(0.3, 'Знаки и валуны…');
+  const [signG, rockG] = await Promise.all([
+    settle(loadGLTF(PATHS.signs)),
+    settle(loadGLTF(PATHS.rocks)),
+  ]);
+  if (signG) world.placeSigns(new SignLibrary(signG.scene));
+  if (rockG) world.placeRocks(prepareRocks(rockG.scene));
+
+  setProgress(0.5, 'Загружаем машину…');
   vehicle = new Vehicle(scene, world.road, CAR_COLORS[0].hex);
   await vehicle.load();
-  setProgress(0.75, 'Салон и снег…');
+  vehicle.fbx?.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  setProgress(0.8, 'Салон и следы…');
   vehicle.placeOnRoad(0.06, 0);
 
   interior = new Interior(vehicle.bodyGroup);
   snow = new Snow(scene);
+  trails = new Trails(scene, { maxLeaves: 2200, heightAt: (x, z) => world.road.heightAt(x, z) });
+  effects = new Effects(renderer, scene, camera, { width: innerWidth, height: innerHeight });
 
   hud = new Hud(() => start());
   hud.onColor = (hex) => vehicle.setColor(hex);
+  hud.onResume = () => setPaused(false);
+  hud.onRespawn = () => respawn();
+  hud.onQuit = () => quitToMenu();
 
   // стартовая камера — сразу в салоне
   placeInteriorCamera();
@@ -73,9 +110,14 @@ async function boot() {
 function start() {
   if (started) return;
   started = true;
+  paused = false;
   controls.enabled = true;
-  audio.init();
-  audio.setRadioVolume(0.6);
+  if (!audio.ctx) {
+    audio.init();
+    audio.setRadioVolume(0.6);
+  } else {
+    audio.ctx.resume?.();
+  }
 
   const hints = [
     ['W — газ, S — тормоз. Держите дистанцию: машина тяжёлая.', 500],
@@ -83,14 +125,51 @@ function start() {
     ['V — вид из салона / 3-е лицо. X — дворники, C — печка.', 12500],
     ['Tab — ABS+ESC, F — привод (ЗП→4WD→блокировка), G — пониженный.', 18500],
     ['R — радио. L — допсвет на крыше. Пробел — ручник.', 24500],
+    ['ESC — пауза: продолжить, возродиться на дороге или выйти в меню. H — скрыть подсказку.', 30500],
   ];
-  for (const [t, delay] of hints) setTimeout(() => hud.hint(t, 7000), delay);
+  for (const [t, delay] of hints) timers.push(setTimeout(() => hud.hint(t, 7000), delay));
+}
+
+// ---------- пауза / возрождение / выход ----------
+function setPaused(p) {
+  if (!started) return;
+  paused = p;
+  controls.enabled = !p;
+  hud.showPause(p);
+  if (audio.ctx) (p ? audio.ctx.suspend?.() : audio.ctx.resume?.());
+}
+
+function respawn() {
+  const near = world.road.nearest(vehicle.pos.x, vehicle.pos.z);
+  vehicle.placeOnRoad(near.t, 0);
+  trails.reset();
+  vehicle._hitPrev = false;
+  vehicle._stuckPrev = false;
+  hud.status('respawn', 'возрождение на дороге', true);
+  setPaused(false);
+}
+
+function quitToMenu() {
+  started = false;
+  paused = false;
+  controls.enabled = false;
+  for (const t of timers) clearTimeout(t);
+  timers = [];
+  hud.showPause(false);
+  hud.clearHints();
+  vehicle.placeOnRoad(0.06, 0);
+  trails.reset();
+  hud.showMenu();
 }
 
 // ---------- клавиши ----------
 window.addEventListener('keydown', (e) => {
-  if (!started) return;
-  const c = controls;
+  if (e.code === 'KeyH' && !e.repeat && hud) { hud.toggleHint(); return; }
+  if (e.code === 'Escape') {
+    if (!e.repeat && started) setPaused(!paused);
+    return;
+  }
+  if (!started || paused) return;
   switch (e.code) {
     case 'KeyV':
       viewMode = viewMode === 'interior' ? 'chase' : 'interior';
@@ -209,10 +288,10 @@ let time = 0;
 function loop(now) {
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
-  time += dt;
+  if (!paused) time += dt;
 
   controls.update(dt);
-  if (started) {
+  if (started && !paused) {
     Object.assign(vehicle.input, {
       throttle: controls.state.throttle,
       brake: controls.state.brake,
@@ -223,6 +302,13 @@ function loop(now) {
     });
     vehicle.update(dt);
     snow.emitFromWheels(vehicle);
+
+    // колея: четыре колеса → ленты следов на снегу
+    for (let i = 0; i < 4; i++) {
+      const w = vehicle.wheels[i];
+      if (!w || !w.surf || w.Fz < 120) continue;
+      trails.wheel(i, w.contact.x, w.contact.z, TRACK_OF[w.surf.type] || 'packed', w.surf.depth);
+    }
 
     // звук
     audio.update(dt, vehicle);
@@ -236,14 +322,32 @@ function loop(now) {
     vehicle._stuckPrev = vehicle.stuckHint;
   }
 
+  // тени луны следуют за машиной (карта теней ограничена областью вокруг неё)
+  if (vehicle) {
+    lights.moon.target.position.copy(vehicle.pos);
+    lights.moon.position.copy(vehicle.pos).add(_moonPos);
+  }
+
   updateCamera(dt);
   interior?.update(dt, time, vehicle, { audio });
   world.update(dt, time);
   snow.update(dt, time, camera, vehicle);
+
+  // снег: время, блики от луны и фар
+  camera.updateMatrixWorld();
+  snowMats.setTime(time);
+  if (vehicle) {
+    // свет фар — назад к машине (направление к источнику от снега)
+    _headDir.set(-Math.sin(vehicle.yaw), 0.35, -Math.cos(vehicle.yaw)).normalize();
+    snowMats.updateLightDirs(camera, MOON_DIR, _headDir);
+    snowMats.setSparkleBoost(!!vehicle.lightsOn);
+  }
+
   hud?.update();
   controls.endFrame();
 
-  renderer.render(scene, camera);
+  effects.update(dt, time, 1.15);   // нейтральная экспозиция, мягко сглаживается
+  effects.render();
 }
 
 // ---------- ресайз ----------
@@ -251,6 +355,7 @@ window.addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  effects?.setSize(innerWidth, innerHeight, renderer.getPixelRatio());
 });
 
 boot().catch((err) => {
