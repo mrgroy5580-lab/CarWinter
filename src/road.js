@@ -32,6 +32,14 @@ export class Road {
     this.elev = new Float32Array(N);   // профиль высоты (без рельефа)
     this.riverMask = new Float32Array(N); // 1 — под мостом (русло), к краям гаснет
     this.bridge = null;                // {i0, i1, c} — индексы плоского участка
+    // сегменты сети: каждый сэмпл знает свой сегмент (начало, конец, замкнутость).
+    // Сейчас — одно кольцо; дальше сюда ляжут трасса, съезды, просёлки.
+    this.segStart = new Int32Array(N);
+    this.segEnd = new Int32Array(N);
+    this.segClosed = new Uint8Array(N);
+    this.segStart.fill(0);
+    this.segEnd.fill(N - 1);
+    this.segClosed.fill(1);
 
     this._build();
     this._buildGrid();
@@ -80,7 +88,7 @@ export class Road {
     for (let pass = 0; pass < 40; pass++) {
       const prev = this.h.slice();
       for (let i = 0; i < N; i++) {
-        const a = prev[(i - 1 + N) % N], b = prev[i], c = prev[(i + 1) % N];
+        const a = prev[this._prev(i)], b = prev[i], c = prev[this._next(i)];
         this.h[i] = a * 0.25 + b * 0.5 + c * 0.25;
       }
     }
@@ -95,12 +103,22 @@ export class Road {
     }
     // касательные
     for (let i = 0; i < N; i++) {
-      const j = (i + 1) % N;
+      const j = this._next(i);
       let dx = this.x[j] - this.x[i], dz = this.z[j] - this.z[i];
       const len = Math.hypot(dx, dz) || 1;
       this.tanX[i] = dx / len;
       this.tanZ[i] = dz / len;
     }
+  }
+
+  // соседи внутри своего сегмента (у конца открытого сегмента — сам сэмпл)
+  _next(i) {
+    if (i < this.segEnd[i]) return i + 1;
+    return this.segClosed[i] ? this.segStart[i] : i;
+  }
+  _prev(i) {
+    if (i > this.segStart[i]) return i - 1;
+    return this.segClosed[i] ? this.segEnd[i] : i;
   }
 
   zoneAt(t) {
@@ -157,8 +175,8 @@ export class Road {
     // проекция на два соседних сегмента
     const n = this.n;
     let bestSeg = { dist2: Infinity, i: bi, frac: 0 };
-    for (const segI of [(bi - 1 + n) % n, bi]) {
-      const j = (segI + 1) % n;
+    for (const segI of [this._prev(bi), bi]) {
+      const j = this._next(segI);
       const ax = this.x[segI], az = this.z[segI];
       const bx = this.x[j], bz = this.z[j];
       const ex = bx - ax, ez = bz - az;
@@ -170,7 +188,7 @@ export class Road {
       if (dist2 < bestSeg.dist2) bestSeg = { dist2, i: segI, frac: s };
     }
     const i = bestSeg.i;
-    const j = (i + 1) % n;
+    const j = this._next(i);
     // боковое смещение относительно проекции (нормаль вправо от движения)
     const nx = this.tanZ[i], nz = -this.tanX[i];
     const px = this.x[i] + (this.x[j] - this.x[i]) * bestSeg.frac;
@@ -336,7 +354,7 @@ export class Road {
   length() {
     let L = 0;
     for (let i = 0; i < this.n; i++) {
-      const j = (i + 1) % this.n;
+      const j = this._next(i);
       L += Math.hypot(this.x[j] - this.x[i], this.z[j] - this.z[i]);
     }
     return L;
