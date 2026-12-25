@@ -6,6 +6,7 @@
 
 import { WORLD, SURF } from './config.js';
 import { fbm, clamp, smoothstep, hash2, lerp } from './utils.js';
+import { OPEN_SEGMENTS, ZONE_NAMES } from './network.js';
 
 // Мост: дорога поднимается на RIVER_LIFT над рельефом на участке BRIDGE_T
 // (лесной участок), под ним — замёрзшая река поперёк дороги.
@@ -41,7 +42,10 @@ export class Road {
     this.segEnd.fill(N - 1);
     this.segClosed.fill(1);
 
+    this.total = N;                    // всего сэмплов (кольцо + открытые сегменты)
+    this.zoneIdx = new Uint8Array(N);  // код зоны сэмпла (индекс в ZONE_NAMES)
     this._build();
+    this._appendSegments(OPEN_SEGMENTS);
     this._buildGrid();
     this.lakeLevel = this._computeLakeLevel();
   }
@@ -60,6 +64,7 @@ export class Road {
       r += 12 * Math.sin(a * 7 + 0.2);
       // в лесу теснее
       const zone = this.zoneAt(t);
+      this.zoneIdx[i] = ZONE_NAMES.indexOf(zone);
       if (zone === 'forest') r -= 26;
       if (zone === 'mountain') r += 40;
 
@@ -111,6 +116,70 @@ export class Road {
     }
   }
 
+  // ---- открытые сегменты: сплайн через точки, сэмплы ~2.1 м ------------------
+  _appendSegments(defs) {
+    const SP = 2.1;
+    const base = this.total;
+    // собираем сэмплы всех сегментов в списки
+    const parts = [];
+    let count = base;
+    for (const def of defs) {
+      const pts = catmullRom(def.pts, SP);
+      parts.push({ def, pts, start: count });
+      count += pts.length;
+    }
+    const total = count;
+    const grow = (arr, Ctor) => {
+      const out = new Ctor(total);
+      out.set(arr.subarray ? arr.subarray(0, base) : arr);
+      return out;
+    };
+    this.x = grow(this.x, Float32Array); this.z = grow(this.z, Float32Array);
+    this.h = grow(this.h, Float32Array); this.elev = grow(this.elev, Float32Array);
+    this.halfW = grow(this.halfW, Float32Array);
+    this.tanX = grow(this.tanX, Float32Array); this.tanZ = grow(this.tanZ, Float32Array);
+    this.riverMask = grow(this.riverMask, Float32Array);
+    this.zoneIdx = grow(this.zoneIdx, Uint8Array);
+    this.segStart = grow(this.segStart, Int32Array);
+    this.segEnd = grow(this.segEnd, Int32Array);
+    this.segClosed = grow(this.segClosed, Uint8Array);
+    for (const { def, pts, start } of parts) {
+      const m = pts.length;
+      const zi = ZONE_NAMES.indexOf(def.zone);
+      // высота: далёкое поле (без крупных холмов) и мягкое сглаживание по длине
+      const raw = pts.map(([x, z]) => 6 * fbm(x * 0.02, z * 0.02, 4));
+      for (let k = 0; k < m; k++) {
+        const i = start + k;
+        let acc = 0, cnt = 0;
+        for (let q = Math.max(0, k - 6); q <= Math.min(m - 1, k + 6); q++) { acc += raw[q]; cnt++; }
+        this.x[i] = pts[k][0];
+        this.z[i] = pts[k][1];
+        this.h[i] = acc / cnt;
+        this.elev[i] = this.h[i];
+        this.halfW[i] = def.halfW;
+        this.riverMask[i] = 0;
+        this.zoneIdx[i] = zi < 0 ? 3 : zi;
+        this.segStart[i] = start;
+        this.segEnd[i] = start + m - 1;
+        this.segClosed[i] = 0;
+      }
+      for (let k = 0; k < m; k++) {
+        const i = start + k;
+        const a = k < m - 1 ? i + 1 : i, b = k < m - 1 ? i : i - 1;
+        let dx = this.x[a] - this.x[b], dz = this.z[a] - this.z[b];
+        const len = Math.hypot(dx, dz) || 1;
+        this.tanX[i] = dx / len;
+        this.tanZ[i] = dz / len;
+      }
+    }
+    this.total = total;
+  }
+
+  // следующий сэмпл в том же сегменте (у конца открытого — сам сэмпл)
+  next(i) {
+    return this._next(i);
+  }
+
   // соседи внутри своего сегмента (у конца открытого сегмента — сам сэмпл)
   _next(i) {
     if (i < this.segEnd[i]) return i + 1;
@@ -132,7 +201,7 @@ export class Road {
   _buildGrid() {
     this.cell = 16;
     this.grid = new Map();
-    for (let i = 0; i < this.n; i++) {
+    for (let i = 0; i < this.total; i++) {
       const key = this._key(this.x[i], this.z[i]);
       let arr = this.grid.get(key);
       if (!arr) this.grid.set(key, (arr = []));
@@ -167,7 +236,7 @@ export class Road {
       // точка в сотнях метров от дороги получала «близкий» d и ложную высоту.
       // (точно: окно по индексам давало ошибки там, где кольцо проходит дважды)
       let bd = Infinity;
-      for (let k = 0; k < this.n; k++) {
+      for (let k = 0; k < this.total; k++) {
         const d2 = (this.x[k] - x) ** 2 + (this.z[k] - z) ** 2;
         if (d2 < bd) { bd = d2; bi = k; }
       }
@@ -194,7 +263,7 @@ export class Road {
     const px = this.x[i] + (this.x[j] - this.x[i]) * bestSeg.frac;
     const pz = this.z[i] + (this.z[j] - this.z[i]) * bestSeg.frac;
     const d = (x - px) * nx + (z - pz) * nz;
-    const tGlobal = (i + bestSeg.frac) / n;
+    const tGlobal = i < n ? (i + bestSeg.frac) / n : 1;
     return {
       i, frac: bestSeg.frac, t: tGlobal, d,
       side: Math.sign(d) || 1, dist: Math.sqrt(bestSeg.dist2),
@@ -296,11 +365,11 @@ export class Road {
     }
     // сугробы и заносы вне дороги: неровные гряды, сильнее в лесу, у дороги
     // плавно сходят на нет (к проезжей их нет совсем)
-    const zn = this.zoneAt(near.t);
+    const zn = ZONE_NAMES[this.zoneIdx[near.i]];
     const driftW = (zn === 'forest' ? 1 : zn === 'mountain' ? 0.6 : 0.3) * smoothstep(half + 5, half + 20, d);
     if (driftW > 0) detail += driftW * this._drift(x, z);
     // крен обочины в горах
-    if (this.zoneAt(near.t) === 'mountain') detail += near.d * 0.02 * nearW;
+    if (ZONE_NAMES[this.zoneIdx[near.i]] === 'mountain') detail += near.d * 0.02 * nearW;
 
     // --- дальнее поле: холмы, не зависящие от сплайна ---
     const far = fbm(x * 0.02, z * 0.02, 4);
@@ -367,4 +436,22 @@ function ringDist(i, a, b, N) {
   const d1 = (i - a + N) % N;
   if (d1 <= len) return 0;
   return Math.min(d1 - len, N - d1);
+}
+
+// Сплайн Катмулла–Рома через точки, сэмплы примерно через spacing метров.
+function catmullRom(pts, spacing) {
+  const out = [];
+  const n = pts.length;
+  for (let s = 0; s < n - 1; s++) {
+    const p0 = pts[Math.max(s - 1, 0)], p1 = pts[s], p2 = pts[s + 1], p3 = pts[Math.min(s + 2, n - 1)];
+    const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const m = Math.max(1, Math.round(len / spacing));
+    for (let k = 0; k < m; k++) {
+      const t = k / m, t2 = t * t, t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  out.push(pts[n - 1]);
+  return out;
 }

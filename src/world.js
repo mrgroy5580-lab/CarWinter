@@ -145,7 +145,7 @@ export class World {
 
   // ---------------------------------------------------------------- лента дороги
   _roadRibbon() {
-    const N = this.road.n;
+    const N = this.road.total;   // кольцо и открытые сегменты
     // поперечные смещения: мельче у центра (колеи), грубее к краю
     const M = 55;
     const lateral = [
@@ -182,7 +182,8 @@ export class World {
       }
     }
     for (let i = 0; i < N; i++) {
-      const i2 = (i + 1) % N;
+      const i2 = this.road.next(i);
+      if (i2 === i) continue;      // конец открытого сегмента — без шва
       for (let j = 0; j < cols - 1; j++) {
         const a = i * cols + j, b = i * cols + j + 1;
         const cc = i2 * cols + j, dd = i2 * cols + j + 1;
