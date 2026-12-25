@@ -249,12 +249,14 @@ window.addEventListener('keydown', (e) => {
 function placeInteriorCamera() {
   // камера — ребёнок корпуса: локальный +Z машины это «вперёд»,
   // а камера three.js смотрит в −Z — разворачиваем на π
-  camera.position.set(-0.36, 0.42, 0.12);
-  camera.rotation.set(-0.02, Math.PI, 0);
+  camera.position.set(-0.36, EYE_Y, 0.12);
+  camera.rotation.set(-0.06, Math.PI, 0);
   camera.fov = CAM.fovInterior;
   camera.updateProjectionMatrix();
 }
 
+// глаза водителя: ~1.2 м над землёй (центр корпуса 0.54 м над землёй)
+const EYE_Y = 0.70;
 const camState = { mode: null };   // null → первый кадр привяжет камеру к салону
 const _up = new THREE.Vector3(0, 0.9, 0);
 const _fwd = new THREE.Vector3();
@@ -274,7 +276,7 @@ function updateCamera(dt) {
     }
     orbit.enabled = false;
     // взгляд чуть вперёд по движению
-    camera.rotation.set(-0.02, Math.PI, 0);
+    camera.rotation.set(-0.06, Math.PI, 0);
     camera.fov = damp(camera.fov, CAM.fovInterior, 6, dt);
     camera.updateProjectionMatrix();
     return;
@@ -377,6 +379,9 @@ function loop(now) {
 
   updateCamera(dt);
   interior?.update(dt, time, vehicle, { audio });
+  // салонные детали (дворники, приборы, изморозь) — только из салона;
+  // снаружи они давали чёрные прямоугольники над крышей
+  if (interior) interior.g.visible = viewMode === 'interior';
   world.update(dt, time);
   snow.update(dt, time, camera, vehicle);
 

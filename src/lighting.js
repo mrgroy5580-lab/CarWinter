@@ -82,7 +82,8 @@ export function createHeadlight({ color = 3000, intensity = 14, range = 55, spre
   const col = kelvinToRGB(color);
   const spot = new THREE.SpotLight(col, intensity, range, spread, 0.45, 1.4);
   spot.position.set(0, 0, 0);
-  spot.target.position.set(0, -0.18, 1);
+  // луч — далеко вперёд и чуть вниз: пятно на дороге ~25–35 м, а не у бампера
+  spot.target.position.set(0, -0.6, 30);
   group.add(spot);
   group.add(spot.target);
 
@@ -115,7 +116,7 @@ export function createRoofLight({ color = 3300, intensity = 5, range = 18, sprea
   const col = kelvinToRGB(color);
   const spot = new THREE.SpotLight(col, intensity, range, spread, 0.6, 1.2);
   spot.position.set(0, 0, 0);
-  spot.target.position.set(0, -0.4, 0.4);
+  spot.target.position.set(0, -0.8, 30);
   group.add(spot);
   group.add(spot.target);
 

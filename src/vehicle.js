@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { createHeadlight, createRoofLight, createTailLight } from './lighting.js';
 
 // Яркость света: силы подобраны под ACES-тонмап и белый снег. Выше — засветка.
-const HEAD_I = 150;      // фары, кд
+const HEAD_I = 110;      // фары, кд (было 150: пересвет вблизи)
 const ROOF_I = 180;      // допсвет на крыше, кд
 const CONE_OP = 0.05;    // непрозрачность объёмного конуса фар
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -116,6 +116,20 @@ export class Vehicle {
     fbx.position.set(-c.x, -box.min.y - 0.54, -c.z);
     fbx.updateMatrixWorld(true);
 
+    // центр корпуса — в центре колёс модели (у неё колёса не симметричны по
+    // bbox: перед +1.51, зад −1.03). Тогда ось поворота и пивоты совпадают с мешами.
+    {
+      const cs = [];
+      fbx.traverse((o) => {
+        if (o.isMesh && /wheel/i.test(o.name)) cs.push(new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()));
+      });
+      if (cs.length === 4) {
+        fbx.position.x -= cs.reduce((s, p) => s + p.x, 0) / 4;
+        fbx.position.z -= cs.reduce((s, p) => s + p.z, 0) / 4;
+        fbx.updateMatrixWorld(true);
+      }
+    }
+
     // материалы
     let bodyMat = null;
     const wheelEntries = [];
@@ -197,8 +211,17 @@ export class Vehicle {
     this.bodyGroup.updateMatrixWorld(true);
 
     for (const corner of corners) {
+      // пивот — в реальном центре меша колеса модели (fallback — константы)
+      const match = assigned.find((a) => a.front === corner.front && a.right === corner.right);
+      let px = corner.x, pz = corner.z;
+      if (match) {
+        const gb = new THREE.Box3();
+        for (const m of match.w.meshes) gb.expandByObject(m);
+        const gcM = gb.getCenter(new THREE.Vector3());
+        px = gcM.x; pz = gcM.z;
+      }
       const pivot = new THREE.Object3D();
-      pivot.position.set(corner.x, -0.05, corner.z);
+      pivot.position.set(px, -0.05, pz);
       this.bodyGroup.add(pivot);
       const spin = new THREE.Object3D();
       pivot.add(spin);
@@ -206,7 +229,6 @@ export class Vehicle {
       // мешей: иначе spinInv единичная и смещение пивота учитывается дважды
       pivot.updateMatrixWorld(true);
 
-      const match = assigned.find((a) => a.front === corner.front && a.right === corner.right);
       if (match) {
         const { node, meshes } = match.w;
         // снять меши со старых родителей, перевести в spin с сохранением мира
@@ -234,7 +256,7 @@ export class Vehicle {
       }
 
       this.wheels.push({
-        ...corner,
+        front: corner.front, right: corner.right, x: px, z: pz,
         pivot, spin,
         omega: 0, comp: 0.12, Fz: 0,
         surf: null, contact: new THREE.Vector3(),
@@ -246,9 +268,29 @@ export class Vehicle {
     this.bodyGroup.add(fbx);
     this.fbx = fbx;
 
+    this._dropBlackTrim();
     this._setupLights();
     this._blobShadow();
     return this;
+  }
+
+  // Чёрные прямоугольники у крыши: в модели WinP/WinZ (лобовое и заднее стекло)
+  // есть непрозрачные группы материала «plastik» (#050505) — они и дают чёрные
+  // плоскости над крышей. Удаляем только эти группы; стекло и остальная модель остаются.
+  _dropBlackTrim() {
+    let removed = 0;
+    this.bodyGroup.traverse((o) => {
+      if (!o.isMesh || !/^Win[PZ]$/.test(o.name) || !Array.isArray(o.material)) return;
+      const keep = [];
+      o.material.forEach((m, i) => { if (m.name === 'plastik') keep.push(i); });
+      const g = o.geometry;
+      if (!g.groups.length || !keep.length) return;
+      const dark = new Set(keep);
+      const before = g.groups.length;
+      g.groups = g.groups.filter((grp) => !dark.has(grp.materialIndex));
+      removed += before - g.groups.length;
+    });
+    this.trimRemoved = removed;
   }
 
   // =====================================================================
@@ -261,7 +303,8 @@ export class Vehicle {
     this.lightCones = [];
     for (const sx of [-0.62, 0.62]) {
       const hl = createHeadlight({ color: 3000, intensity: HEAD_I, range: 90, spread: 0.42 });
-      hl.position.set(sx, 0.0, 2.1);
+      // источник света — на лицевой поверхности фары (нос бампера z≈1.91 по модели)
+      hl.position.set(sx, 0.02, 1.93);
       g.add(hl);
       this.headlights.push(hl.userData.spot);
       this.lightCones.push(hl.userData.cone);
@@ -276,9 +319,9 @@ export class Vehicle {
     this.lampMats = [];
     for (const sx of [-0.62, 0.62]) {
       const m = new THREE.MeshBasicMaterial({ color: 0x1a1a18 });
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.08, 12), m);
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.06, 12), m);
       lamp.rotation.x = Math.PI / 2;
-      lamp.position.set(sx, 0.0, 2.17);
+      lamp.position.set(sx, 0.02, 1.92);
       g.add(lamp);
       this.lampMats.push(m);
     }

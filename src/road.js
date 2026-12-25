@@ -200,7 +200,7 @@ export class Road {
     let detail = 0;
     const micro = fbm(x * 0.16, z * 0.16, 2);
     const roadFade = 1 - smoothstep(half + 4, half + 16, d);
-    detail += micro * 0.06 * roadFade;
+    detail += micro * 0.02 * roadFade;
     if (d < half) {
       const dn = d / half;
       detail += 0.05 * (1 - dn * dn);          // корона
@@ -210,7 +210,7 @@ export class Road {
     // сугроб-бордюр по краю проезжей
     if (d < half + 2.4) {
       const berm = Math.exp(-((d - half - 0.5) ** 2) / 1.1)
-        * (0.35 + 0.45 * hash2(Math.floor(near.t * 900), 7));
+        * (0.06 + 0.06 * hash2(Math.floor(near.t * 900), 7));
       detail += berm * smoothstep(half - 0.4, half + 0.2, d);
     }
     // крен обочины в горах

@@ -10,8 +10,8 @@ export const PHYS = {
   pitchInertia: 1600,    // кг·м²
   rollInertia: 560,      // кг·м²
   cgHeight: 0.52,        // м — высота центра масс
-  wheelbase: 2.42,       // м
-  track: 1.40,           // м
+  wheelbase: 2.54,       // м — измерено по модели 2107 (колёса z=+1.51 / -1.03)
+  track: 1.47,           // м — измерено по модели (колёса x=±0.73)
   wheelRadius: 0.32,     // м
   wheelInertia: 1.1,     // кг·м² (колесо+шип)
 
