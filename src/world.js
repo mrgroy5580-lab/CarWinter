@@ -7,6 +7,7 @@ import { WORLD } from './config.js';
 import { Road } from './road.js';
 import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
 import { buildTreeVariants } from './trees.js';
+import { Obstacles } from './obstacles.js';
 
 const SNOW = 0xdde7f2;
 const SNOW_DIM = 0xb9c7da;
@@ -27,6 +28,7 @@ export class World {
     this.groundMat = snow.make({ uvScale: 0.016 });
     this.ribbonMat = snow.make({ uvScale: 0.16, uvAlong: true });
 
+    this.obstacles = new Obstacles(12);   // стволы деревьев: столкновения с машиной
     this._sky();
     this._terrain();
     this._roadRibbon();
@@ -203,7 +205,7 @@ export class World {
       vertexColors: true, roughness: 0.95, flatShading: true,
     });
     const spots = [];
-    const target = 1100;
+    const target = 2000;
     let attempts = 0;
     while (spots.length < target && attempts < target * 14) {
       attempts++;
@@ -214,7 +216,7 @@ export class World {
       const i = Math.floor(t * this.road.n) % this.road.n;
       const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
       const side = Math.random() < 0.5 ? -1 : 1;
-      const d = side * (WORLD.roadHalfWidth + 5 + Math.pow(Math.random(), 1.4) * 95);
+      const d = side * (WORLD.roadHalfWidth + 5 + Math.pow(Math.random(), 1.2) * 118);
       const jitter = (Math.random() - 0.5) * 8;
       const x = this.road.x[i] + nx * d + this.road.tanX[i] * jitter;
       const z = this.road.z[i] + nz * d + this.road.tanZ[i] * jitter;
@@ -242,10 +244,12 @@ export class World {
       if (!list.length) return;
       const inst = new THREE.InstancedMesh(v.geo, mat, list.length);
       list.forEach(([x, z], i) => {
-        const scale = 0.75 + hash2(x, z) * 0.9;
+        const scale = 0.9 + hash2(x, z) * 0.3;
+        // ствол — столкновение: радиус у земли по типу, с учётом масштаба
+        this.obstacles.add(x, z, v.radius * scale);
         p.set(x, this.road.heightAt(x, z) - 0.15, z);
         q.setFromAxisAngle(up, hash2(x + 5, z - 3) * Math.PI * 2);
-        s.set(scale, scale * (0.85 + hash2(x, z * 2) * 0.5), scale);
+        s.set(scale, scale * (0.92 + hash2(x, z * 2) * 0.16), scale);
         m4.compose(p, q, s);
         inst.setMatrixAt(i, m4);
         // лёгкий разброс оттенка: часть деревьев светлее, часть темнее

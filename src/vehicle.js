@@ -454,6 +454,7 @@ export class Vehicle {
       left -= h;
     }
     this.applyBarrierForces(dt);
+    this.applyTreeForces();
 
     this.bodyGroup.position.copy(this.pos);
     this.bodyGroup.rotation.set(-this.pitch, this.yaw, -this.roll);
@@ -852,6 +853,39 @@ export class Vehicle {
   // =====================================================================
   // Отбойник серпантина
   // =====================================================================
+  // столкновение со стволами: корпус — отрезок вдоль машины (три точки),
+  // каждая точка отталкивается от ближайших стволов; часть скорости в стену теряется
+  applyTreeForces() {
+    const obs = this.obstacles;
+    if (!obs || !obs.count) return;
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const R = 0.95;                       // полуширина корпуса
+    for (const a of [0, 1.6, -1.6]) {
+      const cx = this.pos.x + fx * a, cz = this.pos.z + fz * a;
+      const list = obs.near(cx, cz, R + 0.6, this._treeList || (this._treeList = []));
+      for (const o of list) {
+        const dx = cx - o.x, dz = cz - o.z;
+        const dist = Math.hypot(dx, dz);
+        const minD = o.r + R;
+        if (dist >= minD || dist < 1e-6) continue;
+        const nx = dx / dist, nz = dz / dist;
+        const pen = minD - dist;
+        this.pos.x += nx * pen;
+        this.pos.z += nz * pen;
+        const vn = this.vel.x * nx + this.vel.z * nz;
+        if (vn < 0) {
+          // отскок с потерей энергии (коэф. восстановления ~0.2) и трение о ствол
+          this.vel.x -= nx * vn * 1.2;
+          this.vel.z -= nz * vn * 1.2;
+          this.vel.x *= 0.92;
+          this.vel.z *= 0.92;
+          this.treeHit = Math.min(1, (this.treeHit || 0) + 0.25);
+        }
+      }
+    }
+    this.treeHit = Math.max(0, (this.treeHit || 0) - 0.02);
+  }
+
   applyBarrierForces(dt) {
     const near = this.road.nearest(this.pos.x, this.pos.z);
     if (this.road.zoneAt(near.t) !== 'mountain') { this.hitBarrier = Math.max(0, this.hitBarrier - dt * 3); return; }

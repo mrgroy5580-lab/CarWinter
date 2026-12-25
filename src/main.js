@@ -95,6 +95,7 @@ async function boot() {
 
   setProgress(0.5, 'Загружаем машину…');
   vehicle = new Vehicle(scene, world.road, CAR_COLORS[0].hex);
+  vehicle.obstacles = world.obstacles;
   await vehicle.load();
   vehicle.fbx?.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   setProgress(0.8, 'Салон и следы…');
