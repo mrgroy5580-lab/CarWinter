@@ -6,6 +6,15 @@
 
 export const ZONE_NAMES = ['forest', 'village', 'mountain', 'highway'];
 
+// Река поперёк трассы: полилиния (ЗСЗ→ВЮВ), русло ниже моста.
+// halfW — полуширина зоны льда, deck — высота моста над руслом (до уровня трассы), bedDrop — уровень льда ниже трассы.
+export const RIVER = {
+  halfW: 26,
+  deck: 4.0,
+  bedDrop: 2.5,
+  pts: [[-180, 900], [-40, 760], [30, 690], [120, 560], [200, 420]],
+};
+
 export const OPEN_SEGMENTS = [
   {
     id: 'highway',

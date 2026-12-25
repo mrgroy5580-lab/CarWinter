@@ -6,7 +6,7 @@
 
 import { WORLD, SURF } from './config.js';
 import { fbm, clamp, smoothstep, hash2, lerp } from './utils.js';
-import { OPEN_SEGMENTS, ZONE_NAMES } from './network.js';
+import { OPEN_SEGMENTS, ZONE_NAMES, RIVER } from './network.js';
 
 // Мост: дорога поднимается на RIVER_LIFT над рельефом на участке BRIDGE_T
 // (лесной участок), под ним — замёрзшая река поперёк дороги.
@@ -167,6 +167,7 @@ export class Road {
         this.segEnd[i] = start + m - 1;
         this.segClosed[i] = 0;
       }
+      if (def.id === 'highway') this._bridgeOverRiver(start, m);
       for (let k = 0; k < m; k++) {
         const i = start + k;
         const a = k < m - 1 ? i + 1 : i, b = k < m - 1 ? i : i - 1;
@@ -179,9 +180,33 @@ export class Road {
     this.total = total;
   }
 
+  // мост трассы над рекой: плоский настил на высоте hc + deck, русло и лёд ниже
+  _bridgeOverRiver(start, m) {
+    let best = Infinity, bk = start;
+    for (let k = 0; k < m; k++) {
+      const i = start + k;
+      const d = riverDist(this.x[i], this.z[i]);
+      if (d < best) { best = d; bk = i; }
+    }
+    const hc = this.h[bk];
+    for (let k = 0; k < m; k++) {
+      const i = start + k;
+      const w = 1 - smoothstep(18, 36, riverDist(this.x[i], this.z[i]));
+      this.h[i] = lerp(this.h[i], hc + RIVER.deck, w);
+      this.elev[i] = this.h[i];
+    }
+    this.riverBed = hc - RIVER.bedDrop;               // уровень льда реки
+    this.riverXing = { i: bk, deck: hc + RIVER.deck };  // точка пересечения и высота настила
+  }
+
   // следующий сэмпл в том же сегменте (у конца открытого — сам сэмпл)
   next(i) {
     return this._next(i);
+  }
+
+  // расстояние до оси реки (полилиния)
+  riverDistAt(x, z) {
+    return riverDist(x, z);
   }
 
   // соседи внутри своего сегмента (у конца открытого сегмента — сам сэмпл)
@@ -298,6 +323,9 @@ export class Road {
     const d = Math.abs(near.d);
     const half = near.halfLerp;
     // холм первым, озеро поверх: лёд остаётся ровным
+    // русло реки: вне проезжей — ровный лёд, берега плавно поднимаются
+    const dR = riverDist(x, z);
+    const rw = (1 - smoothstep(RIVER.halfW, RIVER.halfW + 14, dR)) * smoothstep(half + 0.8, half + 3, d);
     const hillW = smoothstep(half + 15, half + 40, d);
     if (hillW > 0) {
       const dx = x - HILL.x, dz = z - HILL.z;
@@ -306,6 +334,7 @@ export class Road {
     const roadW = smoothstep(half + 8, half + 22, d);
     const lk = this._lakeWeight(x, z) * roadW;
     if (lk > 0) hh = lerp(hh, this.lakeLevel, lk);
+    if (rw > 0 && this.riverBed !== undefined) hh = lerp(hh, this.riverBed, rw);
     return hh;
   }
 
@@ -402,6 +431,7 @@ export class Road {
     let type;
     if (this._lakeWeight(x, z) > 0.5) type = 'ice';
     else if (this.riverMask[near.i] > 0.5 && d > half + 0.8 && d < 40) type = 'ice';
+    else if (riverDist(x, z) < RIVER.halfW && d > half + 0.8) type = 'ice';
     else if (d < half - 0.35) {
       // на проезжей: колея / укатанный / лёд лоскутами
       const inRut = Math.abs(Math.abs(d) - WORLD.rutOffset) < 0.22;
@@ -440,6 +470,21 @@ function ringDist(i, a, b, N) {
   const d1 = (i - a + N) % N;
   if (d1 <= len) return 0;
   return Math.min(d1 - len, N - d1);
+}
+
+// расстояние от точки до полилинии реки
+function riverDist(x, z) {
+  let best = Infinity;
+  const P = RIVER.pts;
+  for (let k = 0; k < P.length - 1; k++) {
+    const [ax, az] = P[k], [bx, bz] = P[k + 1];
+    const ex = bx - ax, ez = bz - az;
+    const len2 = ex * ex + ez * ez;
+    let s = ((x - ax) * ex + (z - az) * ez) / len2;
+    s = s < 0 ? 0 : s > 1 ? 1 : s;
+    best = Math.min(best, Math.hypot(ax + ex * s - x, az + ez * s - z));
+  }
+  return best;
 }
 
 // Сплайн Катмулла–Рома через точки, сэмплы примерно через spacing метров.

@@ -417,7 +417,11 @@ export class Vehicle {
   // =====================================================================
   placeOnRoad(t, lateral = 0) {
     const N = this.road.n;
-    const i = Math.floor(t * N) % N;
+    this.placeOnIndex(Math.floor(t * N) % N, lateral);
+  }
+
+  // постановка по индексу сэмпла (кольцо или открытый сегмент)
+  placeOnIndex(i, lateral = 0) {
     const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
     const x = this.road.x[i] + nx * lateral;
     const z = this.road.z[i] + nz * lateral;

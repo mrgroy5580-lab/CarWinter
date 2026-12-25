@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { WORLD } from './config.js';
+import { RIVER } from './network.js';
 import { Road, LAKE } from './road.js';
 import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
 import { buildTreeVariants } from './trees.js';
@@ -24,6 +25,8 @@ export class World {
     this.scene = scene;
     this.snow = snow;            // SnowMaterials — детальный снег
     this.road = new Road();
+    // старт — просёлок у трассы, лицом к посёлку
+    this.spawnIndex = this.road.segs.find((s) => s.id === 'village_road').start + 2;
     this.group = new THREE.Group();
     scene.add(this.group);
 
@@ -34,6 +37,7 @@ export class World {
     this._sky();
     this._terrain();
     this._lake();
+    this._river();
     this._roadRibbon();
     this._roadMarkings();
     this._delineators();
@@ -67,6 +71,56 @@ export class World {
     }));
     m.receiveShadow = true;
     this.group.add(m);
+  }
+
+  // ---------------------------------------------------------------- река
+  // Лёд реки поперёк трассы + каменная арка моста и парапеты.
+  _river() {
+    const road = this.road;
+    const L = road.riverBed + 0.04;
+    const hw = RIVER.halfW;
+    const pos = [];
+    const P = RIVER.pts;
+    for (let k = 0; k < P.length - 1; k++) {
+      const [ax, az] = P[k], [bx, bz] = P[k + 1];
+      const ex = bx - ax, ez = bz - az;
+      const len = Math.hypot(ex, ez) || 1;
+      const px = (-ez / len) * hw, pz = (ex / len) * hw;
+      pos.push(
+        ax + px, L, az + pz, ax - px, L, az - pz, bx - px, L, bz - pz,
+        ax + px, L, az + pz, bx - px, L, bz - pz, bx + px, L, bz + pz,
+      );
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    const ice = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+      color: 0x3d5670, roughness: 0.1, metalness: 0.15,
+      side: THREE.DoubleSide, transparent: true, opacity: 0.92,
+    }));
+    this.group.add(ice);
+
+    // мост: арки в вертикальных плоскостях вдоль трассы, парапеты по краям настила
+    const rx = road.riverXing;
+    const i = rx.i;
+    const tx = road.tanX[i], tz = road.tanZ[i];
+    const cx = road.x[i], cz = road.z[i], cy = rx.deck;
+    const theta = Math.atan2(-tz, tx);            // локальная X → вдоль трассы
+    const perp = [-tz, tx];
+    const stone = new THREE.MeshStandardMaterial({ color: 0x8c9196, roughness: 0.92, metalness: 0 });
+    const R = 24;
+    for (const s of [-1, 1]) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(R, 0.9, 8, 48, Math.PI), stone);
+      rib.position.set(cx + perp[0] * s * 7.2, cy, cz + perp[1] * s * 7.2);
+      rib.rotation.y = theta;
+      rib.castShadow = true;
+      this.group.add(rib);
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(2 * R + 4, 1.1, 0.6), stone);
+      parapet.position.set(cx + perp[0] * s * 7.3, cy + 0.55, cz + perp[1] * s * 7.3);
+      parapet.rotation.y = theta;
+      parapet.castShadow = true;
+      this.group.add(parapet);
+    }
   }
 
   // ---------------------------------------------------------------- небо

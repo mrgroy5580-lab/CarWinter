@@ -104,7 +104,7 @@ async function boot() {
   await vehicle.load();
   vehicle.fbx?.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   setProgress(0.8, 'Салон и следы…');
-  vehicle.placeOnRoad(0.06, 0);
+  vehicle.placeOnIndex(world.spawnIndex, 0);
 
   interior = new Interior(vehicle.bodyGroup);
   snow = new Snow(scene);
@@ -164,7 +164,7 @@ function setPaused(p) {
 
 function respawn() {
   const near = world.road.nearest(vehicle.pos.x, vehicle.pos.z);
-  vehicle.placeOnRoad(near.t, 0);
+  vehicle.placeOnIndex(near.i, 0);
   trails.reset();
   vehicle._hitPrev = false;
   vehicle._stuckPrev = false;
@@ -180,7 +180,7 @@ function quitToMenu() {
   timers = [];
   hud.showPause(false);
   hud.clearHints();
-  vehicle.placeOnRoad(0.06, 0);
+  vehicle.placeOnIndex(world.spawnIndex, 0);
   trails.reset();
   hud.showMenu();
 }
