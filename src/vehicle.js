@@ -4,7 +4,7 @@
 // ============================================================================
 
 import * as THREE from 'three';
-import { createHeadlight, createRoofLight, createTailLight } from './lighting.js';
+import { createHeadlight, createRoofLight, createTailLight, glowTexture, roundedRectGeometry } from './lighting.js';
 
 // Яркость света: силы подобраны под ACES-тонмап и белый снег. Выше — засветка.
 const HEAD_I = 110;      // фары, кд (было 150: пересвет вблизи)
@@ -298,16 +298,35 @@ export class Vehicle {
   // =====================================================================
   _setupLights() {
     const g = this.bodyGroup;
-    // фары: тёплые ~3000K SpotLight + объёмный конус-луч (lighting.js)
+    // Координаты взяты из геометрии модели (меш base), нос = +Z:
+    //   фары «Fari»:  x ±0.50, y 0.12, z 1.78 (лицевая поверхность z 1.81)
+    //   фонари «k»:   x ±0.645, y 0.10, z −2.35 (задняя поверхность z −2.36)
     this.headlights = [];
     this.lightCones = [];
-    for (const sx of [-0.62, 0.62]) {
+    this.lampMats = [];
+    this.headHalos = [];
+    for (const sx of [-0.5, 0.5]) {
+      // источник — в самой фаре (чуть перед линзой), луч уходит вперёд
       const hl = createHeadlight({ color: 3000, intensity: HEAD_I, range: 90, spread: 0.42 });
-      // источник света — на лицевой поверхности фары (нос бампера z≈1.91 по модели)
-      hl.position.set(sx, 0.02, 1.93);
+      hl.position.set(sx, 0.12, 1.86);
       g.add(hl);
       this.headlights.push(hl.userData.spot);
       this.lightCones.push(hl.userData.cone);
+      // линза: скруглённый светящийся прямоугольник на поверхности фары
+      const m = new THREE.MeshBasicMaterial({ color: 0x1a1a18 });
+      const lens = new THREE.Mesh(roundedRectGeometry(0.25, 0.14, 0.05), m);
+      lens.position.set(sx, 0.12, 1.815);
+      g.add(lens);
+      this.lampMats.push(m);
+      // мягкий ореол вокруг линзы (виден издалека, без жёсткого контура)
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(), color: 0xffe6bb, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      }));
+      halo.scale.set(0.8, 0.5, 1);
+      halo.position.set(sx, 0.12, 1.84);
+      g.add(halo);
+      this.headHalos.push(halo);
     }
     // крышевой LED-бар: один мягкий ~6500K spot + конус
     const roof = createRoofLight({ color: 6500, intensity: ROOF_I, range: 60, spread: 0.36 });
@@ -315,38 +334,42 @@ export class Vehicle {
     g.add(roof);
     this.roofLights = [roof.userData.spot];
     this.roofCones = [roof.userData.cone];
-    // фары — светящиеся «блинчики»
-    this.lampMats = [];
-    for (const sx of [-0.62, 0.62]) {
-      const m = new THREE.MeshBasicMaterial({ color: 0x1a1a18 });
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.06, 12), m);
-      lamp.rotation.x = Math.PI / 2;
-      lamp.position.set(sx, 0.02, 1.92);
-      g.add(lamp);
-      this.lampMats.push(m);
+
+    // задние фонари: линза на фонаре, точечный красный свет в нём и ореол
+    this.tailMats = [];
+    this.tailLights = [];
+    this.tailHalos = [];
+    for (const sx of [-0.645, 0.645]) {
+      const m = new THREE.MeshBasicMaterial({ color: 0xa01208 });
+      const lens = new THREE.Mesh(roundedRectGeometry(0.18, 0.06, 0.025), m);
+      lens.rotation.y = Math.PI;               // лицом назад
+      lens.position.set(sx, 0.10, -2.365);
+      g.add(lens);
+      this.tailMats.push(m);
+      const pl = createTailLight({ intensity: 0.6, range: 7 });
+      pl.position.set(sx, 0.10, -2.45);
+      g.add(pl);
+      this.tailLights.push(pl);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(), color: 0xff3a22, transparent: true, opacity: 0.35,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      }));
+      halo.scale.set(0.5, 0.3, 1);
+      halo.position.set(sx, 0.10, -2.42);
+      g.add(halo);
+      this.tailHalos.push(halo);
     }
-    // стоп-габариты: красный PointLight + свечение на корпусе
-    this.tailMat = new THREE.MeshBasicMaterial({ color: 0x4a0a06 });
-    this.tailGlows = [];
-    for (const sx of [-0.7, 0.7]) {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.05), this.tailMat);
-      box.position.set(sx, -0.02, -2.19);
-      g.add(box);
-      const glow = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.4, 3.6),
-        new THREE.MeshBasicMaterial({
-          color: 0xff2010, transparent: true, opacity: 0.18,
-          blending: THREE.AdditiveBlending, depthWrite: false,
-        })
-      );
-      glow.rotation.x = -Math.PI / 2;
-      glow.position.set(sx * 0.9, -0.52, -3.1);
-      g.add(glow);
-      this.tailGlows.push(glow);
-      const tail = createTailLight({ intensity: 4, range: 12 });
-      tail.position.set(sx, 0.0, -2.3);
-      g.add(tail);
-    }
+    // красное пятно на снегу за машиной: круглая радиальная текстура, без рамки
+    this.tailPool = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 2.6),
+      new THREE.MeshBasicMaterial({
+        map: glowTexture(), color: 0xff2a18, transparent: true, opacity: 0.08,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      })
+    );
+    this.tailPool.rotation.x = -Math.PI / 2;
+    this.tailPool.position.set(0, -0.52, -3.3);
+    g.add(this.tailPool);
   }
 
   _blobShadow() {
@@ -451,7 +474,9 @@ export class Vehicle {
 
     // ---- руль (плавный довод) ----
     const maxSteer = lerp(0.60, 0.34, smoothstep(0, 24, speed));
-    const target = clamp(this.input.steer, -1, 1) * maxSteer;
+    // вход: +1 = вправо (D, правый стик). Физика: положительный угол руля = влево
+    // (поворот yaw+ и правое колесо -X), поэтому знак инвертируем здесь.
+    const target = -clamp(this.input.steer, -1, 1) * maxSteer;
     const rate = Math.abs(target) > Math.abs(this.steerAngle) ? 3.6 : 5.2;
     this.steerAngle += clamp(target - this.steerAngle, -rate * dt, rate * dt);
 
@@ -870,14 +895,16 @@ export class Vehicle {
     const headVis = this.lightsOn;
     for (const sl of this.headlights) sl.intensity = headI;
     for (const m of this.lampMats) m.color.setHex(headVis ? 0xfff3d2 : 0x1a1a18);
+    for (const h of this.headHalos) h.material.opacity = headVis ? 0.5 : 0;
     for (const cone of this.lightCones) cone.material.opacity = headVis ? CONE_OP : 0;
     const roofI = this.roofOn ? ROOF_I : 0;
     for (const sl of this.roofLights) sl.intensity = roofI;
     for (const cone of this.roofCones) cone.material.opacity = this.roofOn ? CONE_OP * 0.5 : 0;
 
     const braking = this.input.brake > 0.05 || this.input.handbrake;
-    this.tailMat.color.setHex(braking ? 0xff2a14 : 0x5a0e08);
-    const glowO = braking ? 0.5 : 0.16;
-    for (const g of this.tailGlows) g.material.opacity = glowO;
+    for (const m of this.tailMats) m.color.setHex(braking ? 0xff3018 : 0xa01208);
+    for (const l of this.tailLights) l.intensity = braking ? 2.2 : 0.6;
+    for (const h of this.tailHalos) h.material.opacity = braking ? 0.9 : 0.35;
+    this.tailPool.material.opacity = braking ? 0.3 : 0.08;
   }
 }

@@ -110,6 +110,44 @@ export function createHeadlight({ color = 3000, intensity = 14, range = 55, spre
   return group;
 }
 
+// Радиальное мягкое свечение (ореол фар/фонарей, пятна на снегу): альфа
+// плавно спадает к нулю у края, поэтому у спрайтов и плоскостей нет рамок.
+const _glowTex = { tex: null };
+export function glowTexture() {
+  if (!_glowTex.tex) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
+    grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.18, 'rgba(255,255,255,0.55)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.12)');
+    grad.addColorStop(1.0, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    _glowTex.tex = tex;
+  }
+  return _glowTex.tex;
+}
+
+/** Плоская линза со скруглёнными углами, лицом к +Z. */
+export function roundedRectGeometry(w, h, r) {
+  const s = new THREE.Shape();
+  const x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);
+  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return new THREE.ShapeGeometry(s, 6);
+}
+
 /** Тёплый крышевой/салонный свет — мягкий короткий конус. */
 export function createRoofLight({ color = 3300, intensity = 5, range = 18, spread = 0.7 } = {}) {
   const group = new THREE.Group();
