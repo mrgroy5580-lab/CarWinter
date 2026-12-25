@@ -8,6 +8,7 @@ import { Road } from './road.js';
 import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
 import { buildTreeVariants } from './trees.js';
 import { Obstacles } from './obstacles.js';
+import { buildBridge, buildPowerLine, snowman, picketFence } from './details.js';
 
 const SNOW = 0xdde7f2;
 const SNOW_DIM = 0xb9c7da;
@@ -37,6 +38,7 @@ export class World {
     this._mountains();
     this._trees();
     this._village();
+    this._details();
     this._guardrails();
   }
 
@@ -325,6 +327,14 @@ export class World {
       );
       ch.position.set(W * 0.28, H + D * 0.5, 0);
       h.add(ch);
+      // двор: штакетник вокруг участка; снеговик у каждого третьего дома
+      h.add(picketFence(W / 2 + 3.0, D / 2 + 3.0));
+      if (wallIdx % 3 === 0) {
+        const sm = snowman(0.9);
+        sm.position.set(W / 2 + 1.9, 0, D / 2 + 1.4);
+        sm.rotation.y = -0.6;
+        h.add(sm);
+      }
       h.position.set(x, this.road.heightAt(x, z) - 0.05, z);
       h.rotation.y = rotY;
       g.add(h);
@@ -407,38 +417,16 @@ export class World {
       this.lampGlows.push({ glow, halo });
     }
 
-    // заборы-штакетник вдоль деревни
-    const postGeoS = new THREE.BoxGeometry(0.09, 1.0, 0.04);
-    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x6a5a46, roughness: 1 });
-    const fenceSpots = [];
-    for (let k = 0; k < 260; k++) {
-      const t = lerp(vf + 0.01, vv - 0.01, Math.random());
-      const i = Math.floor(t * this.road.n) % this.road.n;
-      const side = hash2(Math.floor(t * 1e4), 9) < 0.5 ? -1 : 1;
-      const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
-      const d = side * (WORLD.roadHalfWidth + 4.2);
-      const x = this.road.x[i] + nx * d + (Math.random() - 0.5) * 0.4;
-      const z = this.road.z[i] + nz * d + (Math.random() - 0.5) * 0.4;
-      fenceSpots.push([x, z]);
-    }
-    const fence = new THREE.InstancedMesh(postGeoS, fenceMat, fenceSpots.length);
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const sc = new THREE.Vector3(1, 1, 1);
-    const p = new THREE.Vector3();
-    fenceSpots.forEach(([x, z], i) => {
-      p.set(x, this.road.heightAt(x, z) + 0.45, z);
-      const near = this.road.nearest(x, z);
-      const ang = Math.atan2(this.road.tanX[near.i], this.road.tanZ[near.i]);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang);
-      m4.compose(p, q, sc);
-      fence.setMatrixAt(i, m4);
-    });
-    fence.instanceMatrix.needsUpdate = true;
-    g.add(fence);
 
     this.group.add(g);
     this.village = g;
+  }
+
+  // мост через замёрзшую реку, столбы с проводами вдоль деревни
+  _details() {
+    const [vf, vv] = WORLD.zones.village;
+    buildBridge(this.road, this.group);
+    buildPowerLine(this.road, this.group, vf + 0.01, vv - 0.01);
   }
 
   _glowTexture() {

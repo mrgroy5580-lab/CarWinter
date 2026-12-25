@@ -8,6 +8,7 @@ import { World } from './world.js';
 import { Vehicle } from './vehicle.js';
 import { Interior } from './interior.js';
 import { Snow } from './snow.js';
+import { Minimap } from './minimap.js';
 import { Audio } from './audio.js';
 import { Controls } from './controls.js';
 import { Hud } from './hud.js';
@@ -53,7 +54,7 @@ orbit.maxDistance = 70;
 orbit.maxPolarAngle = Math.PI * 0.48;   // камера не уходит под снег
 
 // ---------- состояние ----------
-let world, vehicle, interior, snow, hud, snowMats, trails, effects, lights;
+let world, vehicle, interior, snow, hud, snowMats, trails, effects, lights, minimap;
 const audio = new Audio();
 const controls = new Controls();
 let started = false;
@@ -96,6 +97,7 @@ async function boot() {
   setProgress(0.5, 'Загружаем машину…');
   vehicle = new Vehicle(scene, world.road, CAR_COLORS[0].hex);
   vehicle.obstacles = world.obstacles;
+  minimap = new Minimap(world.road);
   await vehicle.load();
   vehicle.fbx?.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   setProgress(0.8, 'Салон и следы…');
@@ -235,6 +237,9 @@ window.addEventListener('keydown', (e) => {
       break;
     }
     case 'KeyM':
+      minimap.toggle();
+      break;
+    case 'KeyT':
       vehicle.autoMode = !vehicle.autoMode;
       hud.status('gear', `КПП: ${vehicle.autoMode ? 'автомат' : 'ручная'}`);
       break;
@@ -385,6 +390,7 @@ function loop(now) {
   if (interior) interior.g.visible = viewMode === 'interior';
   world.update(dt, time);
   snow.update(dt, time, camera, vehicle);
+  minimap?.update(vehicle);
 
   // снег: время, блики от луны и фар
   camera.updateMatrixWorld();

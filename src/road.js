@@ -7,6 +7,14 @@
 import { WORLD, SURF } from './config.js';
 import { fbm, clamp, smoothstep, hash2, lerp } from './utils.js';
 
+// Мост: дорога поднимается на RIVER_LIFT над рельефом на участке BRIDGE_T
+// (лесной участок), под ним — замёрзшая река поперёк дороги.
+export const RIVER_DEPTH = 2.9;   // глубина русла ниже оси дороги, м
+const BRIDGE_LIFT = 2.6;          // подъём полотна над основным профилем, м
+const BRIDGE_T = 0.195;           // начало плоского участка моста (доля кольца)
+const BRIDGE_LEN = 12;            // длина плоского участка, сэмплов
+const RAMP = 14;                  // длина въезда/съезда, сэмплов
+
 export class Road {
   constructor() {
     const N = WORLD.samples;
@@ -18,6 +26,8 @@ export class Road {
     this.tanX = new Float32Array(N);
     this.tanZ = new Float32Array(N);
     this.elev = new Float32Array(N);   // профиль высоты (без рельефа)
+    this.riverMask = new Float32Array(N); // 1 — под мостом (русло), к краям гаснет
+    this.bridge = null;                // {i0, i1, c} — индексы плоского участка
 
     this._build();
     this._buildGrid();
@@ -68,6 +78,15 @@ export class Road {
         const a = prev[(i - 1 + N) % N], b = prev[i], c = prev[(i + 1) % N];
         this.h[i] = a * 0.25 + b * 0.5 + c * 0.25;
       }
+    }
+    // мост: подъём полотна (после сглаживания, чтобы не размазался) и маска реки
+    const b0 = Math.round(BRIDGE_T * N), b1 = b0 + BRIDGE_LEN;
+    this.bridge = { i0: b0, i1: b1 % N, c: (b0 + BRIDGE_LEN / 2) % N };
+    for (let i = 0; i < N; i++) {
+      const dist = ringDist(i, b0, b1, N);
+      const env = 1 - smoothstep(0, RAMP, dist);
+      this.h[i] += BRIDGE_LIFT * env;
+      this.riverMask[i] = 1 - smoothstep(0.5, 3.5, dist);
     }
     // касательные
     for (let i = 0; i < N; i++) {
@@ -239,7 +258,11 @@ export class Road {
     const big = 26 * fbm(x * 0.0045, z * 0.0045, 3) + 7 * fbm(x * 0.018, z * 0.018, 2);
     const farH = far * 6 + big * smoothstep(40, 260, d);
 
-    return axisH * nearW + detail + farH * (1 - nearW);
+    let hh = axisH * nearW + detail + farH * (1 - nearW);
+    // русло под мостом: поперёк дороги, за пределами проезжей — лёд ниже оси
+    const rv = this.riverMask[near.i] * (1 - smoothstep(40, 70, d)) * smoothstep(half + 0.8, half + 3, d);
+    if (rv > 0) hh = lerp(hh, axisH - RIVER_DEPTH, rv);
+    return hh;
   }
 
   // высота оси дороги (для меша ленты)
@@ -285,4 +308,12 @@ export class Road {
     }
     return L;
   }
+}
+
+// расстояние по кольцу от индекса i до отрезка [a, b] (0 внутри)
+function ringDist(i, a, b, N) {
+  const len = (b - a + N) % N;
+  const d1 = (i - a + N) % N;
+  if (d1 <= len) return 0;
+  return Math.min(d1 - len, N - d1);
 }
