@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { WORLD } from './config.js';
-import { Road } from './road.js';
+import { Road, LAKE } from './road.js';
 import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
 import { buildTreeVariants } from './trees.js';
 import { Obstacles } from './obstacles.js';
@@ -33,6 +33,7 @@ export class World {
     this.obstacles = new Obstacles(12);   // стволы деревьев: столкновения с машиной
     this._sky();
     this._terrain();
+    this._lake();
     this._roadRibbon();
     this._roadMarkings();
     this._delineators();
@@ -41,6 +42,31 @@ export class World {
     this._village();
     this._details();
     this._guardrails();
+  }
+
+  // ---------------------------------------------------------------- озеро
+  // Тёмный лёд поверх плоского уровня lakeLevel (сам рельеф уже плоский там).
+  _lake() {
+    const seg = 96;
+    const L = this.road.lakeLevel + 0.03;
+    const pos = [LAKE.x, L, LAKE.z];
+    const idx = [];
+    for (let k = 0; k <= seg; k++) {
+      const th = (k / seg) * Math.PI * 2;
+      const R = this.road.lakeR(th) * 1.15; // контур 50% веса (см. Road._lakeWeight)
+      pos.push(LAKE.x + Math.cos(th) * R, L, LAKE.z + Math.sin(th) * R);
+      if (k < seg) idx.push(0, k + 1, k + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+      color: 0x3d5670, roughness: 0.1, metalness: 0.15,
+      side: THREE.DoubleSide, transparent: true, opacity: 0.92,
+    }));
+    m.receiveShadow = true;
+    this.group.add(m);
   }
 
   // ---------------------------------------------------------------- небо
@@ -224,6 +250,7 @@ export class World {
       const x = this.road.x[i] + nx * d + this.road.tanX[i] * jitter;
       const z = this.road.z[i] + nz * d + this.road.tanZ[i] * jitter;
       if (Math.abs(d) < WORLD.roadHalfWidth + 3.5) continue;
+      if (this.road.lakeAt(x, z) > 0.02) continue; // на льду деревьев нет
       spots.push([x, z]);
     }
     // выбор варианта по весу (детерминированно от координат)
