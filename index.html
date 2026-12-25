@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CARWINTER — ночная езда по снегу</title>
+<style>
+  :root {
+    --amber: #ffb454;
+    --cold: #8fb4d8;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05070c; }
+  body { font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: #cfd9e4; }
+  #app { position: fixed; inset: 0; }
+  canvas { display: block; }
+
+  /* ---------- стартовое меню ---------- */
+  #menu {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 30%, #101a28 0%, #05070c 75%);
+    transition: opacity .8s ease;
+  }
+  #menu.hidden { opacity: 0; pointer-events: none; }
+  #menu h1 {
+    font-size: clamp(40px, 8vw, 92px); font-weight: 200; letter-spacing: .45em;
+    color: #e8eef5; text-indent: .45em; margin-bottom: 6px;
+    text-shadow: 0 0 40px rgba(140, 180, 230, .35);
+  }
+  #menu .sub {
+    font-size: 13px; letter-spacing: .35em; color: var(--cold); opacity: .8;
+    text-transform: uppercase; margin-bottom: 34px; text-indent: .35em;
+  }
+  .swatches { display: flex; gap: 12px; margin-bottom: 30px; }
+  .swatch {
+    width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
+    border: 2px solid rgba(255,255,255,.18); transition: transform .15s, border-color .15s;
+  }
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active { border-color: var(--amber); transform: scale(1.15); }
+  #startBtn {
+    font-size: 15px; letter-spacing: .3em; text-indent: .3em; text-transform: uppercase;
+    color: #0b0e13; background: var(--amber); border: none; padding: 15px 54px;
+    cursor: pointer; border-radius: 2px; transition: filter .2s, box-shadow .2s;
+    box-shadow: 0 0 34px rgba(255, 180, 84, .25);
+  }
+  #startBtn:hover { filter: brightness(1.12); box-shadow: 0 0 44px rgba(255, 180, 84, .45); }
+  .keys {
+    margin-top: 34px; display: grid; grid-template-columns: auto auto; gap: 6px 26px;
+    font-size: 12.5px; color: #93a5b8; letter-spacing: .06em;
+  }
+  .keys b { color: #d9e3ee; font-weight: 600; text-align: right; }
+  .hint-foot { margin-top: 26px; font-size: 11px; color: #5b6c7f; letter-spacing: .12em; }
+
+  /* ---------- всплывающие подсказки ---------- */
+  #hints {
+    position: fixed; left: 22px; bottom: 22px; z-index: 30;
+    display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+    font-size: 13px; letter-spacing: .05em;
+  }
+  #hints .h {
+    color: #cfe0f2; background: rgba(8, 12, 18, .55); backdrop-filter: blur(4px);
+    border-left: 2px solid var(--amber); padding: 5px 12px; border-radius: 2px;
+    opacity: 0; transform: translateX(-8px); transition: opacity .5s, transform .5s;
+  }
+  #hints .h.show { opacity: 1; transform: none; }
+
+  /* ---------- режимы / статус (гаснет) ---------- */
+  #status {
+    position: fixed; right: 22px; top: 18px; z-index: 30; text-align: right;
+    font-size: 13px; letter-spacing: .12em; color: #b9c9db; pointer-events: none;
+    text-shadow: 0 1px 6px rgba(0,0,0,.8);
+  }
+  #status div { opacity: 0; transition: opacity .6s; margin-bottom: 4px; text-transform: uppercase; }
+  #status div.show { opacity: .95; }
+  #status .amber { color: var(--amber); }
+
+  /* ---------- загрузка ---------- */
+  #loading {
+    position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; background: #05070c;
+    transition: opacity .6s; font-size: 13px; letter-spacing: .3em; color: #7e93a9;
+  }
+  #loading.hidden { opacity: 0; pointer-events: none; }
+  #loading .bar { width: 220px; height: 2px; background: #172231; margin-top: 16px; }
+  #loading .bar i { display: block; height: 100%; width: 0%; background: var(--amber); transition: width .3s; }
+
+  /* ---------- пауза (ESC) ---------- */
+  #pause {
+    position: fixed; inset: 0; z-index: 44; display: flex; align-items: center; justify-content: center;
+    background: rgba(4, 7, 12, .62); backdrop-filter: blur(3px);
+  }
+  #pause.hidden { display: none; }
+  #pause .pbox {
+    min-width: 300px; padding: 34px 40px 26px; text-align: center;
+    background: rgba(12, 18, 27, .88); border: 1px solid rgba(143, 180, 216, .18);
+    border-radius: 3px; box-shadow: 0 0 60px rgba(0, 0, 0, .6);
+  }
+  #pause .ptitle {
+    font-size: 15px; letter-spacing: .5em; text-indent: .5em; color: var(--cold);
+    text-transform: uppercase; margin-bottom: 26px;
+  }
+  .pbtn {
+    display: block; width: 100%; margin: 0 0 12px; padding: 13px 18px;
+    font: inherit; font-size: 14px; letter-spacing: .18em; text-transform: uppercase;
+    color: #0b0e13; background: var(--amber); border: none; border-radius: 2px; cursor: pointer;
+    transition: filter .2s, box-shadow .2s;
+  }
+  .pbtn:hover { filter: brightness(1.12); box-shadow: 0 0 26px rgba(255, 180, 84, .35); }
+  .pbtn.ghost { background: transparent; color: #cfd9e4; border: 1px solid rgba(207, 217, 228, .35); }
+  .pbtn.ghost:hover { border-color: var(--amber); color: var(--amber); }
+  #pause .hint-foot { margin-top: 14px; font-size: 11px; color: #5b6c7f; letter-spacing: .12em; }
+
+  /* ---------- подсказка управления (скрываемая) ---------- */
+  #hintBtn {
+    position: fixed; left: 18px; top: 16px; z-index: 31; font: inherit; font-size: 11.5px;
+    letter-spacing: .14em; text-transform: uppercase; color: #9fb3c8; cursor: pointer;
+    background: rgba(8, 12, 18, .5); border: 1px solid rgba(143, 180, 216, .22);
+    padding: 5px 10px; border-radius: 2px; transition: opacity .3s, color .2s;
+  }
+  #hintBtn:hover { color: var(--amber); border-color: var(--amber); }
+  #hintBtn.dim { opacity: .35; pointer-events: none; }
+  #ctrlHint {
+    position: fixed; left: 18px; top: 52px; z-index: 31; pointer-events: none;
+    display: grid; grid-template-columns: auto auto; gap: 4px 14px; padding: 12px 16px;
+    background: rgba(8, 12, 18, .58); backdrop-filter: blur(4px); border-radius: 2px;
+    font-size: 12px; color: #93a5b8; letter-spacing: .05em;
+  }
+  #ctrlHint.hidden { display: none; }
+  #ctrlHint b { color: #d9e3ee; font-weight: 600; text-align: right; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="loading"><span>ЗАГРУЗКА…</span><div class="bar"><i id="loadBar"></i></div></div>
+
+<div id="menu" class="hidden">
+  <h1>CARWINTER</h1>
+  <div class="sub">ночная езда · глубокий снег · без таймеров</div>
+  <div class="swatches" id="swatches"></div>
+  <button id="startBtn">В путь</button>
+  <div class="keys">
+    <b>W / S</b><span>газ · тормоз</span>
+    <b>A / D</b><span>руль (плавно)</span>
+    <b>Пробел</b><span>ручник</span>
+    <b>Shift / Ctrl</b><span>КПП ↑ ↓ (T — авто)</span>
+    <b>F · G</b><span>привод · пониженный</span>
+    <b>Tab</b><span>ABS / стабилизация</span>
+    <b>V</b><span>салон → 3-е лицо → свободная камера</span>
+    <b>X · C</b><span>дворники · печка</span>
+    <b>L · R</b><span>допсвет · радио</span>
+    <b>ESC</b><span>пауза · возрождение · меню</span>
+    <b>H</b><span>скрыть / показать подсказку</span>
+  </div>
+  <div class="hint-foot">клавиатура и геймпад поддерживаются · звук включится при старте</div>
+</div>
+
+<div id="hints"></div>
+<div id="status"></div>
+<button id="hintBtn">Скрыть управление · H</button>
+<div id="ctrlHint">
+  <b>W / S</b><span>газ · тормоз</span>
+  <b>A / D</b><span>руль</span>
+  <b>Пробел</b><span>ручник</span>
+  <b>Shift / Ctrl</b><span>КПП ↑ ↓</span>
+  <b>F · G · Tab</b><span>привод · ряд · ABS</span>
+  <b>V · X · C · L · R</b><span>вид · дворники · печка · свет · радио</span>
+  <b>M</b><span>карта</span>
+  <b>ESC</b><span>пауза</span>
+</div>
+
+<div id="pause" class="hidden">
+  <div class="pbox">
+    <div class="ptitle">Пауза</div>
+    <button class="pbtn" id="resumeBtn">Продолжить</button>
+    <button class="pbtn" id="respawnBtn">Возродить</button>
+    <button class="pbtn ghost" id="quitBtn">Выйти в меню</button>
+    <div class="hint-foot">ESC — продолжить</div>
+  </div>
+</div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

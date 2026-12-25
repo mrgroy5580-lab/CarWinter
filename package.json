@@ -1,0 +1,35 @@
+{
+  "name": "carwinter",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/physics.test.mjs && node test/trees.test.mjs && node test/load.test.mjs",
+    "assets": "node scripts/optimize-assets.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mrgroy5580-lab/CarWinter.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/mrgroy5580-lab/CarWinter/issues"
+  },
+  "homepage": "https://github.com/mrgroy5580-lab/CarWinter#readme",
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "sharp": "^0.35.6",
+    "vite": "^8.4.6"
+  },
+  "private": true,
+  "type": "module"
+}
