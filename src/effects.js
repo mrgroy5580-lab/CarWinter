@@ -17,7 +17,7 @@ const GradeShader = {
     uTime: { value: 0 },
     uExposure: { value: 1.0 },
     uVignette: { value: 0.42 },
-    uGrain: { value: 0.06 },
+    uGrain: { value: 0.025 },
     uAberration: { value: 0.0016 },
     uShadowsTint: { value: new THREE.Color(0.62, 0.74, 0.95) },  // холодный синий
     uMidsTint: { value: new THREE.Color(1.06, 0.98, 0.86) },     // тёплый
@@ -81,7 +81,7 @@ export class Effects {
     this.composer.addPass(this.renderPass);
 
     // мягкий блум с низким порогом и скромной силой
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.55, 0.75, 0.18);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.4, 0.6, 0.82);
     this.composer.addPass(this.bloom);
 
     this.grade = new ShaderPass(GradeShader);

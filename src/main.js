@@ -17,6 +17,7 @@ import { SnowMaterials } from './snowmat.js';
 import { Trails } from './trails.js';
 import { Effects } from './effects.js';
 import { setupLights } from './lighting.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const app = document.getElementById('app');
 const loadBar = document.getElementById('loadBar');
@@ -33,12 +34,23 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a0f18);
 const camera = new THREE.PerspectiveCamera(CAM.fovChase, innerWidth / innerHeight, 0.1, 3000);
+
+// свободная камера: тянуть мышью — вращать, колесо — приблизить/отдалить.
+// Панорамирование выключено: цель всегда — машина.
+const orbit = new OrbitControls(camera, renderer.domElement);   // свободная камера
+orbit.enabled = false;
+orbit.enableDamping = true;
+orbit.dampingFactor = 0.08;
+orbit.enablePan = false;
+orbit.minDistance = 2.5;
+orbit.maxDistance = 70;
+orbit.maxPolarAngle = Math.PI * 0.48;   // камера не уходит под снег
 
 // ---------- состояние ----------
 let world, vehicle, interior, snow, hud, snowMats, trails, effects, lights;
@@ -47,7 +59,10 @@ const controls = new Controls();
 let started = false;
 let paused = false;
 let timers = [];
-let viewMode = 'interior';   // 'interior' | 'chase'
+let viewMode = 'interior';   // 'interior' | 'chase' | 'free'
+const VIEW_NAMES = { interior: 'вид: салон', chase: 'вид: 3-е лицо', free: 'вид: свободная камера (мышь)' };
+const VIEW_ORDER = ['interior', 'chase', 'free'];
+
 const chasePos = new THREE.Vector3();
 const chaseLook = new THREE.Vector3();
 let wiperSndT = 0;
@@ -125,7 +140,8 @@ function start() {
     ['V — вид из салона / 3-е лицо. X — дворники, C — печка.', 12500],
     ['Tab — ABS+ESC, F — привод (ЗП→4WD→блокировка), G — пониженный.', 18500],
     ['R — радио. L — допсвет на крыше. Пробел — ручник.', 24500],
-    ['ESC — пауза: продолжить, возродиться на дороге или выйти в меню. H — скрыть подсказку.', 30500],
+    ['V — салон → 3-е лицо → свободная камера: мышью вращать, колесом приблизить.', 29000],
+    ['ESC — пауза: продолжить, возродиться на дороге или выйти в меню. H — скрыть подсказку.', 35000],
   ];
   for (const [t, delay] of hints) timers.push(setTimeout(() => hud.hint(t, 7000), delay));
 }
@@ -135,6 +151,7 @@ function setPaused(p) {
   if (!started) return;
   paused = p;
   controls.enabled = !p;
+  if (orbit) orbit.enabled = !p && viewMode === 'free';
   hud.showPause(p);
   if (audio.ctx) (p ? audio.ctx.suspend?.() : audio.ctx.resume?.());
 }
@@ -172,8 +189,8 @@ window.addEventListener('keydown', (e) => {
   if (!started || paused) return;
   switch (e.code) {
     case 'KeyV':
-      viewMode = viewMode === 'interior' ? 'chase' : 'interior';
-      hud.status('view', viewMode === 'interior' ? 'вид: салон' : 'вид: 3-е лицо', true);
+      viewMode = VIEW_ORDER[(VIEW_ORDER.indexOf(viewMode) + 1) % VIEW_ORDER.length];
+      hud.status('view', VIEW_NAMES[viewMode], true);
       audio.click(1200, 0.05, 0.1);
       break;
     case 'KeyX': {
@@ -238,33 +255,48 @@ function placeInteriorCamera() {
   camera.updateProjectionMatrix();
 }
 
-const camState = { inited: false };
+const camState = { mode: null };   // null → первый кадр привяжет камеру к салону
+const _up = new THREE.Vector3(0, 0.9, 0);
+const _fwd = new THREE.Vector3();
+
+// переносим камеру между корпусом (салон) и сценой, сохраняя её мировую позицию
+function attachCamera(toBody) {
+  if (toBody) vehicle.bodyGroup.attach(camera);
+  else scene.attach(camera);
+}
+
 function updateCamera(dt) {
   if (viewMode === 'interior') {
-    if (!camState.inited) {
-      vehicle.bodyGroup.add(camera);
+    if (camState.mode !== 'interior') {
+      attachCamera(true);
       placeInteriorCamera();
-      camera.position.set(-0.36, 0.42, 0.12);
-      camState.inited = true;
+      camState.mode = 'interior';
     }
+    orbit.enabled = false;
     // взгляд чуть вперёд по движению
     camera.rotation.set(-0.02, Math.PI, 0);
     camera.fov = damp(camera.fov, CAM.fovInterior, 6, dt);
     camera.updateProjectionMatrix();
-  } else {
-    if (camState.inited) {
-      vehicle.bodyGroup.remove(camera);
-      scene.add(camera);
-      camState.inited = false;
+    return;
+  }
+
+  const prev = camState.mode;
+  if (prev === 'interior') attachCamera(false);
+  _fwd.set(Math.sin(vehicle.yaw), 0, Math.cos(vehicle.yaw));
+
+  if (viewMode === 'chase') {
+    if (prev !== 'chase') {
       // сброс chase-позиции, чтобы не было рывка
-      const fwd = new THREE.Vector3(Math.sin(vehicle.yaw), 0, Math.cos(vehicle.yaw));
-      chasePos.copy(vehicle.pos).addScaledVector(fwd, -CAM.chaseDist);
+      chasePos.copy(vehicle.pos).addScaledVector(_fwd, -CAM.chaseDist);
       chasePos.y = vehicle.pos.y + CAM.chaseHeight;
+      // взгляд сразу на машину, без догоняющего сглаживания от нуля
+      chaseLook.set(vehicle.pos.x + _fwd.x * CAM.chaseLookAhead, vehicle.pos.y + 0.4, vehicle.pos.z + _fwd.z * CAM.chaseLookAhead);
     }
-    const fwd = new THREE.Vector3(Math.sin(vehicle.yaw), 0, Math.cos(vehicle.yaw));
+    camState.mode = 'chase';
+    orbit.enabled = false;
     const target = new THREE.Vector3()
       .copy(vehicle.pos)
-      .addScaledVector(fwd, -CAM.chaseDist * (1 + vehicle.speed * 0.02))
+      .addScaledVector(_fwd, -CAM.chaseDist * (1 + vehicle.speed * 0.02))
       .add(new THREE.Vector3(0, CAM.chaseHeight + vehicle.speed * 0.015, 0));
     // не проваливаемся под землю
     const gh = world.road.heightAt(target.x, target.z);
@@ -273,14 +305,29 @@ function updateCamera(dt) {
     chasePos.y = damp(chasePos.y, target.y, CAM.chaseLag * 0.7, dt);
     chasePos.z = damp(chasePos.z, target.z, CAM.chaseLag, dt);
     camera.position.copy(chasePos);
-    chaseLook.x = damp(chaseLook.x, vehicle.pos.x + fwd.x * CAM.chaseLookAhead, 7, dt);
+    chaseLook.x = damp(chaseLook.x, vehicle.pos.x + _fwd.x * CAM.chaseLookAhead, 7, dt);
     chaseLook.y = damp(chaseLook.y, vehicle.pos.y + 0.4, 7, dt);
-    chaseLook.z = damp(chaseLook.z, vehicle.pos.z + fwd.z * CAM.chaseLookAhead, 7, dt);
+    chaseLook.z = damp(chaseLook.z, vehicle.pos.z + _fwd.z * CAM.chaseLookAhead, 7, dt);
     camera.lookAt(chaseLook);
     camera.fov = damp(camera.fov, CAM.fovChase + vehicle.speed * 0.25, 5, dt);
     camera.updateProjectionMatrix();
+    return;
   }
+
+  // свободная камера: цель следует за машиной, мышь крутит и приближает
+  if (prev !== 'free') {
+    camState.mode = 'free';
+    orbit.target.copy(vehicle.pos).add(_up);
+    camera.position.copy(orbit.target).addScaledVector(_fwd, -7).add(new THREE.Vector3(0, 2.6, 0));
+    camera.lookAt(orbit.target);
+    orbit.enabled = !paused;
+  }
+  orbit.target.lerp(_moveTarget.copy(vehicle.pos).add(_up), 1 - Math.exp(-dt * 8));
+  orbit.update();
+  camera.fov = damp(camera.fov, CAM.fovChase, 5, dt);
+  camera.updateProjectionMatrix();
 }
+const _moveTarget = new THREE.Vector3();
 
 // ---------- цикл ----------
 let last = performance.now();

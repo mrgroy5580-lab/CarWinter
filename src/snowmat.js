@@ -76,7 +76,8 @@ export class SnowMaterials {
         `);
 
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', GLSL_COMMON + `
+        .replace('#include <common>', `#include <common>
+        ` + GLSL_COMMON + `
           uniform vec2 uTile;
         `)
         .replace('#include <map_fragment>', /* glsl */ `

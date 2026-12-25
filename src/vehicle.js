@@ -5,6 +5,11 @@
 
 import * as THREE from 'three';
 import { createHeadlight, createRoofLight, createTailLight } from './lighting.js';
+
+// Яркость света: силы подобраны под ACES-тонмап и белый снег. Выше — засветка.
+const HEAD_I = 150;      // фары, кд
+const ROOF_I = 180;      // допсвет на крыше, кд
+const CONE_OP = 0.05;    // непрозрачность объёмного конуса фар
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { PHYS } from './config.js';
 import { clamp, lerp, smoothstep, damp } from './utils.js';
@@ -134,9 +139,12 @@ export class Vehicle {
           std.metalness = 0.28;
           bodyMat = std;
         } else if (/steclo|steklo|glass|стекл/.test(nm)) {
-          std.transparent = true; std.opacity = 0.30;
-          std.roughness = 0.12; std.metalness = 0.5;
-          std.color = new THREE.Color(0x93a7bb);
+          // стекло почти прозрачное и неметаллическое: металл без карты окружения
+          // отражал свет и закрывал вид белым экраном перед водителем
+          std.transparent = true; std.opacity = 0.12;
+          std.roughness = 0.15; std.metalness = 0.0;
+          std.color = new THREE.Color(0x2a3442);
+          std.depthWrite = false;
         } else if (/disk|tyre|tire|wheel|rezina|шин|резин/.test(nm)) {
           std.roughness = 0.95; std.metalness = 0.0;
         } else if (/obshiv|салон|interior/.test(nm)) {
@@ -194,6 +202,9 @@ export class Vehicle {
       this.bodyGroup.add(pivot);
       const spin = new THREE.Object3D();
       pivot.add(spin);
+      // матрицы цепочки корпус→пивот→spin должны быть актуальны ДО переноса
+      // мешей: иначе spinInv единичная и смещение пивота учитывается дважды
+      pivot.updateMatrixWorld(true);
 
       const match = assigned.find((a) => a.front === corner.front && a.right === corner.right);
       if (match) {
@@ -206,7 +217,7 @@ export class Vehicle {
           m.removeFromParent();
           spin.add(m);
           m.matrixAutoUpdate = false;
-          m.matrix.copy(spinInv.multiply(world));
+          m.matrix.multiplyMatrices(spinInv, world);
           m.matrix.decompose(m.position, m.quaternion, m.scale);
           m.matrixAutoUpdate = true;
         }
@@ -217,7 +228,9 @@ export class Vehicle {
         const gc = gb.getCenter(new THREE.Vector3());
         const S = this.bodyGroup.worldToLocal(gc.clone()).sub(pivot.position);
         for (const m of meshes) m.position.sub(S);
-        node.removeFromParent?.();
+        // узел-колесо может быть самим мешем: его уже перенесли в spin —
+        // удалять нельзя (раньше колёса исчезали именно здесь)
+        if (!meshes.includes(node)) node.removeFromParent?.();
       }
 
       this.wheels.push({
@@ -247,14 +260,14 @@ export class Vehicle {
     this.headlights = [];
     this.lightCones = [];
     for (const sx of [-0.62, 0.62]) {
-      const hl = createHeadlight({ color: 3000, intensity: 1400, range: 90, spread: 0.42 });
+      const hl = createHeadlight({ color: 3000, intensity: HEAD_I, range: 90, spread: 0.42 });
       hl.position.set(sx, 0.0, 2.1);
       g.add(hl);
       this.headlights.push(hl.userData.spot);
       this.lightCones.push(hl.userData.cone);
     }
     // крышевой LED-бар: один мягкий ~6500K spot + конус
-    const roof = createRoofLight({ color: 6500, intensity: 1900, range: 60, spread: 0.36 });
+    const roof = createRoofLight({ color: 6500, intensity: ROOF_I, range: 60, spread: 0.36 });
     roof.position.set(0, 0.95, 1.55);
     g.add(roof);
     this.roofLights = [roof.userData.spot];
@@ -810,14 +823,14 @@ export class Vehicle {
     }
     // свет
     if (!this.headlights) return;
-    const headI = this.lightsOn ? 1400 : 0;
+    const headI = this.lightsOn ? HEAD_I : 0;
     const headVis = this.lightsOn;
     for (const sl of this.headlights) sl.intensity = headI;
     for (const m of this.lampMats) m.color.setHex(headVis ? 0xfff3d2 : 0x1a1a18);
-    for (const cone of this.lightCones) cone.material.opacity = headVis ? 0.16 : 0;
-    const roofI = this.roofOn ? 1900 : 0;
+    for (const cone of this.lightCones) cone.material.opacity = headVis ? CONE_OP : 0;
+    const roofI = this.roofOn ? ROOF_I : 0;
     for (const sl of this.roofLights) sl.intensity = roofI;
-    for (const cone of this.roofCones) cone.material.opacity = this.roofOn ? 0.12 : 0;
+    for (const cone of this.roofCones) cone.material.opacity = this.roofOn ? CONE_OP * 0.5 : 0;
 
     const braking = this.input.brake > 0.05 || this.input.handbrake;
     this.tailMat.color.setHex(braking ? 0xff2a14 : 0x5a0e08);

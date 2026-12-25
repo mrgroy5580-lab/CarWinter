@@ -11,7 +11,7 @@ export class Interior {
     this.g = new THREE.Group();
     bodyGroup.add(this.g);
     this.visible = true;
-    this.frost = 1.0;          // 0..1 — сколько изморози
+    this.frost = 0.1;          // 0..1 — сколько изморози (старт: лёгкая конденсация, обзор открыт)
     this.wiperPhase = 0;
     this.wiperDir = 1;
     this._frostTimer = 0;
@@ -211,7 +211,7 @@ export class Interior {
     // изморозь: копится без печки, тает с ней; дворники счищают
     const heater = vehicle.heaterOn;
     const wipersOn = vehicle.wiperMode > 0;
-    const grow = heater ? -0.10 : 0.016;
+    const grow = heater ? -0.10 : 0.004;   // без печки стекло запотевает ~за 4 мин
     this.frost = clamp(this.frost + grow * dt, 0, 1);
     if (wipersOn) {
       this.frost = clamp(this.frost - 0.045 * dt * vehicle.wiperMode, 0, 1);

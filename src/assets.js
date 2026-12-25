@@ -7,14 +7,17 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 
+// Облегчённые копии (scripts/optimize-assets.mjs → public/assets/lite/).
+// Исходники в public/assets/{signs,snow,rocks} не загружаются в игре: полный
+// RoadSign.gltf — 17.6 МБ и 96 текстур, из-за них загрузка «зависала».
 export const PATHS = {
   car: '/model/2107.fbx',
-  signs: '/assets/signs/RoadSign.gltf',
-  rocks: '/assets/rocks/snow_and_rocks_material.glb',
+  signs: '/assets/lite/road_signs.glb',
+  rocks: '/assets/lite/rocks.glb',
   snow: {
-    base: '/assets/snow/textures/initialShadingGroup_baseColor.jpeg',
-    mr: '/assets/snow/textures/initialShadingGroup_metallicRoughness.png',
-    normal: '/assets/snow/textures/initialShadingGroup_normal.png',
+    base: '/assets/lite/snow_base.jpg',
+    mr: '/assets/lite/snow_mr.jpg',
+    normal: '/assets/lite/snow_normal.png',
   },
 };
 
@@ -50,6 +53,8 @@ const CATEGORY = new Set([
   'Editeur_Cinema_4D', 'Cinema_4D',
 ]);
 
+const POLE_MATS = new Set(['Pole', 'Support', 'Fixation']);
+
 export class SignLibrary {
   constructor(gltfScene) {
     this.root = gltfScene;
@@ -57,27 +62,37 @@ export class SignLibrary {
     this._index();
   }
 
+  // Сборка знака = самый высокий узел, в поддереве которого нет других лиц-знаков
+  // (только его материал и стойка). Критерий совпадает с scripts/optimize-assets.mjs.
   _index() {
     const parent = new Map();
     this.root.traverse((n) => {
       for (const c of n.children || []) parent.set(c, n);
     });
-    const matOf = (mesh) => {
+    const matsOf = (mesh) => {
       const ms = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       return ms.map((m) => m?.name).filter(Boolean);
     };
+    const faceCache = new Map();
+    const facesOf = (n) => {
+      if (faceCache.has(n)) return faceCache.get(n);
+      const s = new Set();
+      if (n.isMesh) for (const m of matsOf(n)) if (!POLE_MATS.has(m)) s.add(m);
+      for (const c of n.children || []) for (const x of facesOf(c)) s.add(x);
+      faceCache.set(n, s);
+      return s;
+    };
     this.root.traverse((n) => {
       if (!n.isMesh) return;
-      for (const name of matOf(n)) {
-        if (this._assemblies.has(name)) continue;
-        // поднимаемся к сборке: первый узел ниже категории
-        let a = n;
-        while (parent.has(a) && !CATEGORY.has(a.name)) a = parent.get(a);
-        if (parent.has(a) && CATEGORY.has(a.name) && a !== n) {
-          this._assemblies.set(name, a);
-        } else if (!parent.has(a)) {
-          this._assemblies.set(name, n);
+      for (const M of matsOf(n)) {
+        if (POLE_MATS.has(M) || this._assemblies.has(M)) continue;
+        let best = n, a = n;
+        while (parent.has(a) && !CATEGORY.has(parent.get(a).name)) {
+          const q = parent.get(a);
+          const f = facesOf(q);
+          if (f.size === 1 && f.has(M)) { best = q; a = q; } else break;
         }
+        this._assemblies.set(M, best);
       }
     });
   }

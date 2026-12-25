@@ -9,6 +9,11 @@ import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
 
 const SNOW = 0xdde7f2;
 const SNOW_DIM = 0xb9c7da;
+// Проезжая часть: укатанный тёмный асфальт под тонким снегом. Контраст со снегом
+// обочин — главный ориентир в темноте (раньше полотно было того же цвета).
+const ASPHALT = 0x3b444f;
+const MARK_COLOR = 0xe4e8ee;
+const ASPHALT_C = new THREE.Color(ASPHALT);
 
 export class World {
   constructor(scene, snow) {
@@ -24,6 +29,8 @@ export class World {
     this._sky();
     this._terrain();
     this._roadRibbon();
+    this._roadMarkings();
+    this._delineators();
     this._mountains();
     this._trees();
     this._village();
@@ -133,9 +140,8 @@ export class World {
         const inRut = Math.exp(-((ad - WORLD.rutOffset) ** 2) / 0.045);
         const onRoad = 1 - smoothstep(WORLD.roadHalfWidth - 0.3, WORLD.roadHalfWidth + 1.0, ad);
         let shade = 1;
-        c.setHex(SNOW);
-        shade = lerp(1.0, 0.78, onRoad * 0.55);          // проезжая чуть утоптанная
-        shade *= lerp(1, 0.82, inRut);                   // колея
+        c.setHex(SNOW).lerp(ASPHALT_C, onRoad);          // проезжая — тёмный асфальт
+        shade = lerp(1.0, 0.9, inRut * 0.6 + onRoad * 0.2);  // колея темнее
         if (hash2(i * 0.37, j * 1.7) > 0.985) shade *= 0.9; // крапины
         c.multiplyScalar(shade);
         colors[k] = c.r; colors[k + 1] = c.g; colors[k + 2] = c.b;
@@ -534,6 +540,102 @@ export class World {
     });
     inst.instanceMatrix.needsUpdate = true;
     this.group.add(inst);
+  }
+
+  // длина дуги вдоль дороги по образцам (м), кэшируется
+  _arc() {
+    if (this._arcCache) return this._arcCache;
+    const road = this.road, N = road.n;
+    const arc = new Float32Array(N);
+    for (let i = 1; i < N; i++) {
+      arc[i] = arc[i - 1] + Math.hypot(road.x[i] - road.x[i - 1], road.z[i] - road.z[i - 1]);
+    }
+    this._arcCache = arc;
+    return arc;
+  }
+
+  // ---------------------------------------------------------------- разметка
+  // Белые кромки у края проезжей и пунктир по оси. Полоски лежат чуть выше
+  // асфальта (polygonOffset), следуют рельефу.
+  _roadMarkings() {
+    const road = this.road, N = road.n, hw = WORLD.roadHalfWidth;
+    const arc = this._arc();
+    const pos = [];
+    const pt = (k, o) => {
+      const x = road.x[k] + road.tanZ[k] * o, z = road.z[k] - road.tanX[k] * o;
+      return [x, road.heightAt(x, z) + 0.045, z];
+    };
+    const strip = (off, w, on) => {
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        if (!on(i)) continue;
+        // шов замкнутого кольца не соединяем
+        if (Math.hypot(road.x[j] - road.x[i], road.z[j] - road.z[i]) > 20) continue;
+        const a = pt(i, off - w), b = pt(i, off + w), c = pt(j, off + w), d = pt(j, off - w);
+        pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+      }
+    };
+    strip(-(hw - 0.22), 0.09, () => true);
+    strip(hw - 0.22, 0.09, () => true);
+    // осевой пунктир: штрих 3 м, пробел 6 м
+    strip(0, 0.07, (i) => arc[i] % 9 < 3);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: MARK_COLOR, roughness: 0.5, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
+    this.markings = new THREE.Mesh(geo, mat);
+    this.markings.receiveShadow = true;
+    this.group.add(this.markings);
+  }
+
+  // ---------------------------------------------------------------- столбики
+  // Сигнальные столбики с катафотами по обеим обочинам — видны фарам издалека
+  // и показывают направление дороги.
+  _delineators() {
+    const road = this.road, N = road.n;
+    const arc = this._arc();
+    const hw = WORLD.roadHalfWidth;
+    const places = [];
+    let next = 0;
+    for (let i = 0; i < N; i++) {
+      if (arc[i] < next) continue;
+      next += 28;
+      for (const side of [-1, 1]) places.push({ i, side });
+    }
+    const postGeo = new THREE.BoxGeometry(0.08, 0.9, 0.08);
+    postGeo.translate(0, 0.45, 0);
+    const capGeo = new THREE.BoxGeometry(0.12, 0.16, 0.035);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.7, metalness: 0.2 });
+    const capMat = new THREE.MeshStandardMaterial({
+      color: 0xf2f5ff, roughness: 0.25, metalness: 0.1,
+      emissive: 0x6f8fb0, emissiveIntensity: 0.55,
+    });
+    const posts = new THREE.InstancedMesh(postGeo, postMat, places.length);
+    const caps = new THREE.InstancedMesh(capGeo, capMat, places.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
+    const s = new THREE.Vector3(1, 1, 1);
+    places.forEach(({ i, side }, k) => {
+      const nx = road.tanZ[i], nz = -road.tanX[i];
+      const d = side * (hw + 0.9);
+      const x = road.x[i] + nx * d, z = road.z[i] + nz * d;
+      const y = road.heightAt(x, z);
+      p.set(x, y, z);
+      m.compose(p, q.identity(), s);
+      posts.setMatrixAt(k, m);
+      // катафот смотрит на проезжую: направление к оси дороги
+      const yaw = Math.atan2(-nx * side, -nz * side);
+      q.setFromEuler(new THREE.Euler(0, yaw, 0));
+      p.set(x - nx * side * 0.03, y + 0.84, z - nz * side * 0.03);
+      m.compose(p, q, s);
+      caps.setMatrixAt(k, m);
+    });
+    posts.instanceMatrix.needsUpdate = true;
+    caps.instanceMatrix.needsUpdate = true;
+    this.group.add(posts, caps);
   }
 
   // ---------------------------------------------------------------- знаки
