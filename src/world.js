@@ -234,7 +234,7 @@ export class World {
       vertexColors: true, roughness: 0.95, flatShading: true,
     });
     const spots = [];
-    const target = 2000;
+    const target = 3200;          // густой лес: ~4.5 млн треугольников у деревьев
     let attempts = 0;
     while (spots.length < target && attempts < target * 14) {
       attempts++;
@@ -245,7 +245,7 @@ export class World {
       const i = Math.floor(t * this.road.n) % this.road.n;
       const nx = this.road.tanZ[i], nz = -this.road.tanX[i];
       const side = Math.random() < 0.5 ? -1 : 1;
-      const d = side * (WORLD.roadHalfWidth + 5 + Math.pow(Math.random(), 1.2) * 118);
+      const d = side * (WORLD.roadHalfWidth + 5 + Math.pow(Math.random(), 1.1) * 140);
       const jitter = (Math.random() - 0.5) * 8;
       const x = this.road.x[i] + nx * d + this.road.tanX[i] * jitter;
       const z = this.road.z[i] + nz * d + this.road.tanZ[i] * jitter;
