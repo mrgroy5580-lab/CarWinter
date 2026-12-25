@@ -1,0 +1,259 @@
+// ============================================================================
+// CARWINTER — точка входа: сцена, цикл, камеры, связка модулей.
+// ============================================================================
+
+import * as THREE from 'three';
+import { WORLD, CAM, PHYS, CAR_COLORS } from './config.js';
+import { World } from './world.js';
+import { Vehicle } from './vehicle.js';
+import { Interior } from './interior.js';
+import { Snow } from './snow.js';
+import { Audio } from './audio.js';
+import { Controls } from './controls.js';
+import { Hud } from './hud.js';
+import { clamp, damp, lerp, smoothstep } from './utils.js';
+
+const app = document.getElementById('app');
+const loadBar = document.getElementById('loadBar');
+const setProgress = (p, label) => {
+  loadBar.style.width = `${Math.round(p * 100)}%`;
+  if (label) document.querySelector('#loading span').textContent = label;
+};
+
+// ---------- рендерер ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0f18);
+const camera = new THREE.PerspectiveCamera(CAM.fovChase, innerWidth / innerHeight, 0.1, 3000);
+
+// ---------- состояние ----------
+let world, vehicle, interior, snow, hud;
+const audio = new Audio();
+const controls = new Controls();
+let started = false;
+let viewMode = 'interior';   // 'interior' | 'chase'
+const chasePos = new THREE.Vector3();
+const chaseLook = new THREE.Vector3();
+let wiperSndT = 0;
+
+// ---------- загрузка ----------
+async function boot() {
+  setProgress(0.1, 'Строим дорогу…');
+  world = new World(scene);
+  setProgress(0.45, 'Загружаем машину…');
+  vehicle = new Vehicle(scene, world.road, CAR_COLORS[0].hex);
+  await vehicle.load();
+  setProgress(0.75, 'Салон и снег…');
+  vehicle.placeOnRoad(0.06, 0);
+
+  interior = new Interior(vehicle.bodyGroup);
+  snow = new Snow(scene);
+
+  hud = new Hud(() => start());
+  hud.onColor = (hex) => vehicle.setColor(hex);
+
+  // стартовая камера — сразу в салоне
+  placeInteriorCamera();
+  setProgress(1, 'Готово');
+
+  renderer.setAnimationLoop(loop);
+  setTimeout(() => {
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('menu').classList.remove('hidden');
+  }, 350);
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  controls.enabled = true;
+  audio.init();
+  audio.setRadioVolume(0.6);
+
+  const hints = [
+    ['W — газ, S — тормоз. Держите дистанцию: машина тяжёлая.', 500],
+    ['A / D — руль. На льду сброс газа в повороте вызовет занос.', 6500],
+    ['V — вид из салона / 3-е лицо. X — дворники, C — печка.', 12500],
+    ['Tab — ABS+ESC, F — привод (ЗП→4WD→блокировка), G — пониженный.', 18500],
+    ['R — радио. L — допсвет на крыше. Пробел — ручник.', 24500],
+  ];
+  for (const [t, delay] of hints) setTimeout(() => hud.hint(t, 7000), delay);
+}
+
+// ---------- клавиши ----------
+window.addEventListener('keydown', (e) => {
+  if (!started) return;
+  const c = controls;
+  switch (e.code) {
+    case 'KeyV':
+      viewMode = viewMode === 'interior' ? 'chase' : 'interior';
+      hud.status('view', viewMode === 'interior' ? 'вид: салон' : 'вид: 3-е лицо', true);
+      audio.click(1200, 0.05, 0.1);
+      break;
+    case 'KeyX': {
+      vehicle.wiperMode = (vehicle.wiperMode + 1) % 3;
+      hud.status('wiper', `дворники: ${['выкл', 'медл.', 'быстро'][vehicle.wiperMode]}`);
+      audio.click(900, 0.04, 0.1);
+      break;
+    }
+    case 'KeyC':
+      vehicle.heaterOn = !vehicle.heaterOn;
+      hud.status('heat', `печка: ${vehicle.heaterOn ? 'вкл — стекло греется' : 'выкл'}`);
+      audio.click(700, 0.06, 0.12);
+      break;
+    case 'KeyL':
+      vehicle.roofOn = !vehicle.roofOn;
+      if (!vehicle.roofOn && !vehicle.lightsOn) vehicle.lightsOn = true;
+      hud.status('light', vehicle.roofOn ? 'допсвет на крыше: вкл' : 'допсвет: выкл', true);
+      audio.click(1500, 0.03, 0.1);
+      break;
+    case 'KeyR':
+      audio.cycleStation();
+      hud.status('radio', `радио: ${['помехи', 'ло-фай', 'coldwave'][audio.station]}`);
+      break;
+    case 'KeyF':
+      vehicle.driveMode = (vehicle.driveMode + 1) % 3;
+      hud.status('drive', `привод: ${['задний', 'полный', 'полный + блокировка'][vehicle.driveMode]}`, true);
+      audio.click(600, 0.07, 0.12);
+      break;
+    case 'KeyG':
+      vehicle.lowRange = !vehicle.lowRange;
+      hud.status('low', `пониженный ряд: ${vehicle.lowRange ? 'вкл' : 'выкл'}`, true);
+      audio.click(500, 0.08, 0.12);
+      break;
+    case 'Tab': {
+      const order = ['abs-esc', 'abs', 'off'];
+      vehicle.assistMode = order[(order.indexOf(vehicle.assistMode) + 1) % 3];
+      hud.status('assist', `помощь: ${{
+        'abs-esc': 'ABS + стабилизация', abs: 'только ABS', off: 'всё выкл',
+      }[vehicle.assistMode]}`, true);
+      audio.click(1000, 0.05, 0.1);
+      break;
+    }
+    case 'KeyM':
+      vehicle.autoMode = !vehicle.autoMode;
+      hud.status('gear', `КПП: ${vehicle.autoMode ? 'автомат' : 'ручная'}`);
+      break;
+    case 'KeyQ':
+      vehicle.lightsOn = !vehicle.lightsOn;
+      hud.status('light', `ближний свет: ${vehicle.lightsOn ? 'вкл' : 'выкл'}`);
+      audio.click(1400, 0.03, 0.1);
+      break;
+  }
+});
+
+// ---------- камеры ----------
+function placeInteriorCamera() {
+  // камера — ребёнок корпуса: локальный +Z машины это «вперёд»,
+  // а камера three.js смотрит в −Z — разворачиваем на π
+  camera.position.set(-0.36, 0.42, 0.12);
+  camera.rotation.set(-0.02, Math.PI, 0);
+  camera.fov = CAM.fovInterior;
+  camera.updateProjectionMatrix();
+}
+
+const camState = { inited: false };
+function updateCamera(dt) {
+  if (viewMode === 'interior') {
+    if (!camState.inited) {
+      vehicle.bodyGroup.add(camera);
+      placeInteriorCamera();
+      camera.position.set(-0.36, 0.42, 0.12);
+      camState.inited = true;
+    }
+    // взгляд чуть вперёд по движению
+    camera.rotation.set(-0.02, Math.PI, 0);
+    camera.fov = damp(camera.fov, CAM.fovInterior, 6, dt);
+    camera.updateProjectionMatrix();
+  } else {
+    if (camState.inited) {
+      vehicle.bodyGroup.remove(camera);
+      scene.add(camera);
+      camState.inited = false;
+      // сброс chase-позиции, чтобы не было рывка
+      const fwd = new THREE.Vector3(Math.sin(vehicle.yaw), 0, Math.cos(vehicle.yaw));
+      chasePos.copy(vehicle.pos).addScaledVector(fwd, -CAM.chaseDist);
+      chasePos.y = vehicle.pos.y + CAM.chaseHeight;
+    }
+    const fwd = new THREE.Vector3(Math.sin(vehicle.yaw), 0, Math.cos(vehicle.yaw));
+    const target = new THREE.Vector3()
+      .copy(vehicle.pos)
+      .addScaledVector(fwd, -CAM.chaseDist * (1 + vehicle.speed * 0.02))
+      .add(new THREE.Vector3(0, CAM.chaseHeight + vehicle.speed * 0.015, 0));
+    // не проваливаемся под землю
+    const gh = world.road.heightAt(target.x, target.z);
+    target.y = Math.max(target.y, gh + 0.9);
+    chasePos.x = damp(chasePos.x, target.x, CAM.chaseLag, dt);
+    chasePos.y = damp(chasePos.y, target.y, CAM.chaseLag * 0.7, dt);
+    chasePos.z = damp(chasePos.z, target.z, CAM.chaseLag, dt);
+    camera.position.copy(chasePos);
+    chaseLook.x = damp(chaseLook.x, vehicle.pos.x + fwd.x * CAM.chaseLookAhead, 7, dt);
+    chaseLook.y = damp(chaseLook.y, vehicle.pos.y + 0.4, 7, dt);
+    chaseLook.z = damp(chaseLook.z, vehicle.pos.z + fwd.z * CAM.chaseLookAhead, 7, dt);
+    camera.lookAt(chaseLook);
+    camera.fov = damp(camera.fov, CAM.fovChase + vehicle.speed * 0.25, 5, dt);
+    camera.updateProjectionMatrix();
+  }
+}
+
+// ---------- цикл ----------
+let last = performance.now();
+let time = 0;
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  time += dt;
+
+  controls.update(dt);
+  if (started) {
+    Object.assign(vehicle.input, {
+      throttle: controls.state.throttle,
+      brake: controls.state.brake,
+      steer: controls.state.steer,
+      handbrake: controls.state.handbrake,
+      gearUp: controls.state.gearUp,
+      gearDown: controls.state.gearDown,
+    });
+    vehicle.update(dt);
+    snow.emitFromWheels(vehicle);
+
+    // звук
+    audio.update(dt, vehicle);
+    if (vehicle.hitBarrier > 0.8 && !vehicle._hitPrev) audio.thud(0.5);
+    vehicle._hitPrev = vehicle.hitBarrier > 0.8;
+
+    // увязание — подсказка
+    if (vehicle.stuckHint && !vehicle._stuckPrev) {
+      hud.hint('Вы увязли в снегу: покачайтесь — тормоз до остановки, затем газ в другую сторону (S потом W).', 9000);
+    }
+    vehicle._stuckPrev = vehicle.stuckHint;
+  }
+
+  updateCamera(dt);
+  interior?.update(dt, time, vehicle, { audio });
+  world.update(dt, time);
+  snow.update(dt, time, camera, vehicle);
+  hud?.update();
+  controls.endFrame();
+
+  renderer.render(scene, camera);
+}
+
+// ---------- ресайз ----------
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+boot().catch((err) => {
+  console.error(err);
+  document.querySelector('#loading span').textContent = 'ОШИБКА: ' + err.message;
+});

@@ -1,0 +1,270 @@
+// ============================================================================
+// Дорога: кольцевой сплайн через три зоны (лес → посёлок → серпантин),
+// функция высоты земли и классификация поверхности под колесом.
+// Высота и поверхность используются и мешем, и физикой — одна правда.
+// ============================================================================
+
+import { WORLD, SURF } from './config.js';
+import { fbm, clamp, smoothstep, hash2, lerp } from './utils.js';
+
+export class Road {
+  constructor() {
+    const N = WORLD.samples;
+    this.n = N;
+    this.x = new Float32Array(N);
+    this.z = new Float32Array(N);
+    this.h = new Float32Array(N);      // высота оси дороги
+    this.halfW = new Float32Array(N);  // половина ширины
+    this.tanX = new Float32Array(N);
+    this.tanZ = new Float32Array(N);
+    this.elev = new Float32Array(N);   // профиль высоты (без рельефа)
+
+    this._build();
+    this._buildGrid();
+  }
+
+  // ---- геометрия кольца -----------------------------------------------------
+  _build() {
+    const N = WORLD.samples;
+    for (let i = 0; i < N; i++) {
+      const t = i / N;
+      const a = t * Math.PI * 2;
+      // радиус с гармониками: лес извилистее, серпантин петляет
+      let r = WORLD.loopRadius;
+      r += 55 * Math.sin(a * 2 + 0.7);
+      r += 34 * Math.sin(a * 3 - 1.2);
+      r += 20 * Math.sin(a * 5 + 2.4);
+      r += 12 * Math.sin(a * 7 + 0.2);
+      // в лесу теснее
+      const zone = this.zoneAt(t);
+      if (zone === 'forest') r -= 26;
+      if (zone === 'mountain') r += 40;
+
+      this.x[i] = Math.cos(a) * r;
+      this.z[i] = Math.sin(a) * r;
+
+      // профиль высоты: лес — волнами, деревня — ровно, горы — подъём/спуск
+      const [vf, vv] = WORLD.zones.village;
+      const [mf, ml] = WORLD.zones.mountain;
+      let e = 0;
+      e += 3.0 * Math.sin(a * 3 + 1.0) * (zone === 'forest' ? 1 : 0.35);
+      // подъём в горную зону и спуск после неё
+      const climb = smoothstep(mf, mf + 0.10, t) * (1 - smoothstep(ml - 0.02, ml, t));
+      e += 46 * climb;
+      e += 6 * Math.sin(a * 6) * (zone === 'mountain' ? 1 : 0.2);
+      // деревня в низине
+      e -= 4 * smoothstep(vf, vf + 0.05, t) * (1 - smoothstep(vv - 0.05, vv, t));
+      this.elev[i] = e;
+      this.h[i] = e;
+      // ширина: лес узко, деревня чуть шире, серпантин узко-опасно
+      this.halfW[i] =
+        zone === 'forest' ? 2.7 :
+        zone === 'village' ? 3.4 : 2.6;
+    }
+    // сглаживание высоты по кольцу (без ступенек на стыке зон)
+    for (let pass = 0; pass < 40; pass++) {
+      const prev = this.h.slice();
+      for (let i = 0; i < N; i++) {
+        const a = prev[(i - 1 + N) % N], b = prev[i], c = prev[(i + 1) % N];
+        this.h[i] = a * 0.25 + b * 0.5 + c * 0.25;
+      }
+    }
+    // касательные
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      let dx = this.x[j] - this.x[i], dz = this.z[j] - this.z[i];
+      const len = Math.hypot(dx, dz) || 1;
+      this.tanX[i] = dx / len;
+      this.tanZ[i] = dz / len;
+    }
+  }
+
+  zoneAt(t) {
+    const { forest, village, mountain } = WORLD.zones;
+    if (t >= forest[0] && t < forest[1]) return 'forest';
+    if (t >= village[0] && t < village[1]) return 'village';
+    return 'mountain';
+  }
+
+  // ---- пространственный хэш для ближайшего сэмпла ---------------------------
+  _buildGrid() {
+    this.cell = 16;
+    this.grid = new Map();
+    for (let i = 0; i < this.n; i++) {
+      const key = this._key(this.x[i], this.z[i]);
+      let arr = this.grid.get(key);
+      if (!arr) this.grid.set(key, (arr = []));
+      arr.push(i);
+    }
+    // грубая сетка на весь мир — для точек далеко от дороги (O(1) fallback)
+    this.coarseCell = 128;
+    this.coarseOrigin = -1600;
+    this.coarseN = Math.ceil(3200 / this.coarseCell) + 1;
+    this.coarse = new Int32Array(this.coarseN * this.coarseN);
+    for (let cz = 0; cz < this.coarseN; cz++) {
+      for (let cx = 0; cx < this.coarseN; cx++) {
+        const px = this.coarseOrigin + (cx + 0.5) * this.coarseCell;
+        const pz = this.coarseOrigin + (cz + 0.5) * this.coarseCell;
+        let best = Infinity, bi = 0;
+        for (let i = 0; i < this.n; i++) {
+          const d = (this.x[i] - px) ** 2 + (this.z[i] - pz) ** 2;
+          if (d < best) { best = d; bi = i; }
+        }
+        this.coarse[cz * this.coarseN + cx] = bi;
+      }
+    }
+  }
+  _key(x, z) {
+    return `${Math.floor(x / this.cell)}:${Math.floor(z / this.cell)}`;
+  }
+  _coarseIdx(x, z) {
+    const cx = clamp(Math.floor((x - this.coarseOrigin) / this.coarseCell), 0, this.coarseN - 1);
+    const cz = clamp(Math.floor((z - this.coarseOrigin) / this.coarseCell), 0, this.coarseN - 1);
+    return this.coarse[cz * this.coarseN + cx];
+  }
+
+  // Ближайший элемент сплайна: точка + проекция на сегмент (i → i+1).
+  // Возвращает непрерывные {i, frac, t, d, dist} — высота интерполируется,
+  // чтобы не было «ступенек» между сэмплами.
+  nearest(x, z) {
+    const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
+    let best = Infinity, bi = -1;
+    for (let radius = 0; radius <= 5 && bi < 0; radius++) {
+      for (let gx = cx - radius; gx <= cx + radius; gx++) {
+        for (let gz = cz - radius; gz <= cz + radius; gz++) {
+          if (radius > 0 && Math.max(Math.abs(gx - cx), Math.abs(gz - cz)) !== radius) continue;
+          const arr = this.grid.get(`${gx}:${gz}`);
+          if (!arr) continue;
+          for (const i of arr) {
+            const d = (this.x[i] - x) ** 2 + (this.z[i] - z) ** 2;
+            if (d < best) { best = d; bi = i; }
+          }
+        }
+      }
+    }
+    if (bi < 0) {
+      // далеко от дороги — через грубую сетку, без проекции
+      const i = this._coarseIdx(x, z);
+      const dx = x - this.x[i], dz = z - this.z[i];
+      const nx = this.tanZ[i], nz = -this.tanX[i];
+      const d = dx * nx + dz * nz;
+      return {
+        i, frac: 0, t: i / this.n, d, side: Math.sign(d) || 1,
+        dist: Math.hypot(dx, dz),
+        hLerp: this.h[i], halfLerp: this.halfW[i],
+      };
+    }
+    // проекция на два соседних сегмента
+    const n = this.n;
+    let bestSeg = { dist2: Infinity, i: bi, frac: 0 };
+    for (const segI of [(bi - 1 + n) % n, bi]) {
+      const j = (segI + 1) % n;
+      const ax = this.x[segI], az = this.z[segI];
+      const bx = this.x[j], bz = this.z[j];
+      const ex = bx - ax, ez = bz - az;
+      const len2 = ex * ex + ez * ez || 1;
+      let s = ((x - ax) * ex + (z - az) * ez) / len2;
+      s = s < 0 ? 0 : s > 1 ? 1 : s;
+      const px = ax + ex * s, pz = az + ez * s;
+      const dist2 = (x - px) ** 2 + (z - pz) ** 2;
+      if (dist2 < bestSeg.dist2) bestSeg = { dist2, i: segI, frac: s };
+    }
+    const i = bestSeg.i;
+    const j = (i + 1) % n;
+    // боковое смещение относительно проекции (нормаль вправо от движения)
+    const nx = this.tanZ[i], nz = -this.tanX[i];
+    const px = this.x[i] + (this.x[j] - this.x[i]) * bestSeg.frac;
+    const pz = this.z[i] + (this.z[j] - this.z[i]) * bestSeg.frac;
+    const d = (x - px) * nx + (z - pz) * nz;
+    const tGlobal = (i + bestSeg.frac) / n;
+    return {
+      i, frac: bestSeg.frac, t: tGlobal, d,
+      side: Math.sign(d) || 1, dist: Math.sqrt(bestSeg.dist2),
+      hLerp: lerp(this.h[i], this.h[j], bestSeg.frac),
+      halfLerp: lerp(this.halfW[i], this.halfW[j], bestSeg.frac),
+    };
+  }
+
+  // ---- высота земли ---------------------------------------------------------
+  // Одна функция для меша и для рейкастов колёс.
+  heightAt(x, z) {
+    const near = this.nearest(x, z);
+    const d = Math.abs(near.d);
+    const half = near.halfLerp;
+    const axisH = near.hLerp;
+
+    // вес «дорожного» рельефа: вдали от дороги он уходит, дальше — своя земля
+    const nearW = 1 - smoothstep(40, 160, d);
+
+    // --- деталь коридора (только у дороги) ---
+    let detail = 0;
+    const micro = fbm(x * 0.16, z * 0.16, 2);
+    const roadFade = 1 - smoothstep(half + 4, half + 16, d);
+    detail += micro * 0.06 * roadFade;
+    if (d < half) {
+      const dn = d / half;
+      detail += 0.05 * (1 - dn * dn);          // корона
+      const rut = Math.min(Math.abs(d - WORLD.rutOffset), Math.abs(d + WORLD.rutOffset));
+      detail -= WORLD.rutDepth * Math.exp(-(rut * rut) / (0.055 * 0.055));
+    }
+    // сугроб-бордюр по краю проезжей
+    if (d < half + 2.4) {
+      const berm = Math.exp(-((d - half - 0.5) ** 2) / 1.1)
+        * (0.35 + 0.45 * hash2(Math.floor(near.t * 900), 7));
+      detail += berm * smoothstep(half - 0.4, half + 0.2, d);
+    }
+    // крен обочины в горах
+    if (this.zoneAt(near.t) === 'mountain') detail += near.d * 0.02 * nearW;
+
+    // --- дальнее поле: холмы, не зависящие от сплайна ---
+    const far = fbm(x * 0.02, z * 0.02, 4);
+    const big = 26 * fbm(x * 0.0045, z * 0.0045, 3) + 7 * fbm(x * 0.018, z * 0.018, 2);
+    const farH = far * 6 + big * smoothstep(40, 260, d);
+
+    return axisH * nearW + detail + farH * (1 - nearW);
+  }
+
+  // высота оси дороги (для меша ленты)
+  axisHeightAt(x, z) {
+    const near = this.nearest(x, z);
+    return near.hLerp;
+  }
+
+  // ---- поверхность под точкой ------------------------------------------------
+  // Возвращает {type, mu, roll, name, depth}
+  surfaceAt(x, z) {
+    const near = this.nearest(x, z);
+    const d = Math.abs(near.d);
+    const half = near.halfLerp;
+    let type;
+    if (d < half - 0.35) {
+      // на проезжей: колея / укатанный / лёд лоскутами
+      const inRut = Math.abs(Math.abs(d) - WORLD.rutOffset) < 0.22;
+      const cell = hash2(Math.floor(near.t * 420), inRut ? 3 : 5);
+      const iceCell = hash2(Math.floor(near.t * 140), Math.floor(d * 1.4));
+      if (iceCell < 0.14 && !inRut && d > 1.1) type = 'ice';
+      else if (inRut) type = 'rut';
+      else type = cell < 0.5 ? 'packed' : 'rut';
+    } else if (d < half + 1.6) {
+      type = 'shoulder';
+    } else {
+      type = 'deep';
+    }
+    const s = SURF[type];
+    // глубина снега: на целине растёт с удалением
+    const depth = type === 'deep'
+      ? clamp((d - half - 1.6) * 0.09, 0.1, 1.0) + 0.15 * (fbm(x * 0.05, z * 0.05, 2) * 0.5 + 0.5)
+      : type === 'shoulder' ? 0.12 : 0.02;
+    return { type, mu: s.mu, roll: s.roll, name: s.name, depth, near };
+  }
+
+  // длина кольца (для расстояния/скорости в км/ч — чисто инфо)
+  length() {
+    let L = 0;
+    for (let i = 0; i < this.n; i++) {
+      const j = (i + 1) % this.n;
+      L += Math.hypot(this.x[j] - this.x[i], this.z[j] - this.z[i]);
+    }
+    return L;
+  }
+}
