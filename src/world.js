@@ -342,7 +342,11 @@ export class World {
 
   // дома из готовых моделей (после загрузки ассетов)
   placeModels(models) {
-    placeVillage(this.road, this.group, models);
+    placeVillage(this.road, this.group, models, {
+      glowTex: this._glowTexture(),
+      lampGlows: this.lampGlows,
+      onCount: (k) => console.info('дома:', k),
+    });
   }
 
   // мост через замёрзшую реку, столбы с проводами вдоль деревни
