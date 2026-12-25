@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { WORLD } from './config.js';
 import { Road } from './road.js';
 import { fbm, hash2, clamp, smoothstep, lerp } from './utils.js';
+import { buildTreeVariants } from './trees.js';
 
 const SNOW = 0xdde7f2;
 const SNOW_DIM = 0xb9c7da;
@@ -196,12 +197,13 @@ export class World {
 
   // ---------------------------------------------------------------- лес
   _trees() {
-    const geo = this._treeGeometry();
+    // несколько типов и вариантов (ели, сосны, голые стволы, берёзы) — см. trees.js
+    const variants = buildTreeVariants();
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.95, flatShading: true,
     });
     const spots = [];
-    const target = 950;
+    const target = 1100;
     let attempts = 0;
     while (spots.length < target && attempts < target * 14) {
       attempts++;
@@ -219,83 +221,43 @@ export class World {
       if (Math.abs(d) < WORLD.roadHalfWidth + 3.5) continue;
       spots.push([x, z]);
     }
-    const inst = new THREE.InstancedMesh(geo, mat, spots.length);
+    // выбор варианта по весу (детерминированно от координат)
+    const total = variants.reduce((s, v) => s + v.weight, 0);
+    const buckets = variants.map(() => []);
+    spots.forEach(([x, z]) => {
+      let u = hash2(x * 1.3, z * 0.7) * total;
+      let k = 0;
+      while (k < variants.length - 1 && u > variants[k].weight) { u -= variants[k].weight; k++; }
+      buckets[k].push([x, z]);
+    });
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
     const s = new THREE.Vector3();
     const p = new THREE.Vector3();
-    spots.forEach(([x, z], i) => {
-      const scale = 0.75 + hash2(x, z) * 0.9;
-      p.set(x, this.road.heightAt(x, z) - 0.15, z);
-      q.setFromAxisAngle(up, hash2(x + 5, z - 3) * Math.PI * 2);
-      s.set(scale, scale * (0.85 + hash2(x, z * 2) * 0.5), scale);
-      m4.compose(p, q, s);
-      inst.setMatrixAt(i, m4);
+    const col = new THREE.Color();
+    this.trees = [];
+    variants.forEach((v, vi) => {
+      const list = buckets[vi];
+      if (!list.length) return;
+      const inst = new THREE.InstancedMesh(v.geo, mat, list.length);
+      list.forEach(([x, z], i) => {
+        const scale = 0.75 + hash2(x, z) * 0.9;
+        p.set(x, this.road.heightAt(x, z) - 0.15, z);
+        q.setFromAxisAngle(up, hash2(x + 5, z - 3) * Math.PI * 2);
+        s.set(scale, scale * (0.85 + hash2(x, z * 2) * 0.5), scale);
+        m4.compose(p, q, s);
+        inst.setMatrixAt(i, m4);
+        // лёгкий разброс оттенка: часть деревьев светлее, часть темнее
+        const b = 0.82 + hash2(z * 0.9, x + 4) * 0.28;
+        col.setRGB(b, b, b);
+        inst.setColorAt(i, col);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.instanceColor.needsUpdate = true;
+      this.group.add(inst);
+      this.trees.push(inst);
     });
-    inst.instanceMatrix.needsUpdate = true;
-    this.group.add(inst);
-    this.trees = inst;
-  }
-
-  _treeGeometry() {
-    // ель: ствол + 3 яруса + снежные шапки, всё склеено с вершинными цветами
-    const parts = [];
-    const trunk = new THREE.CylinderGeometry(0.16, 0.24, 1.4, 6);
-    trunk.translate(0, 0.7, 0);
-    parts.push([trunk, 0x3a2d22]);
-    const tiers = [
-      { y: 1.9, r: 1.55, h: 2.1 },
-      { y: 3.1, r: 1.15, h: 1.8 },
-      { y: 4.2, r: 0.75, h: 1.5 },
-    ];
-    for (const t of tiers) {
-      const cone = new THREE.ConeGeometry(t.r, t.h, 7);
-      cone.translate(0, t.y, 0);
-      parts.push([cone, 0x22331f]);
-      // снежная шапка — конус чуть меньше, сдвинут вверх
-      const cap = new THREE.ConeGeometry(t.r * 0.92, t.h * 0.62, 7);
-      cap.translate(0, t.y + t.h * 0.24, 0);
-      parts.push([cap, 0xe8eef6]);
-    }
-    return this._mergeWithColors(parts);
-  }
-
-  // склейка BufferGeometry с одним цветом на часть
-  _mergeWithColors(parts) {
-    const geos = [];
-    const colorsArr = [];
-    for (const [g, hex] of parts) {
-      const ng = g.toNonIndexed();
-      const cnt = ng.attributes.position.count;
-      const col = new THREE.Color(hex);
-      const arr = new Float32Array(cnt * 3);
-      for (let i = 0; i < cnt; i++) {
-        arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b;
-      }
-      ng.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-      geos.push(ng);
-      colorsArr.push(arr);
-    }
-    // объединяем вручную (без BufferGeometryUtils — проще и надёжнее)
-    let total = 0;
-    for (const g of geos) total += g.attributes.position.count;
-    const pos = new Float32Array(total * 3);
-    const nor = new Float32Array(total * 3);
-    const col = new Float32Array(total * 3);
-    let o = 0;
-    for (const g of geos) {
-      const pc = g.attributes.position.array;
-      const nc = g.attributes.normal.array;
-      const cc = g.attributes.color.array;
-      pos.set(pc, o * 3); nor.set(nc, o * 3); col.set(cc, o * 3);
-      o += g.attributes.position.count;
-    }
-    const out = new THREE.BufferGeometry();
-    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    return out;
   }
 
   // ---------------------------------------------------------------- посёлок

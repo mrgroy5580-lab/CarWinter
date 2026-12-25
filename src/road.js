@@ -185,6 +185,19 @@ export class Road {
     };
   }
 
+  // ---- сугробы: гряды по ветру + мелкая рябь (0..~0.9 м) -----------------------
+  _drift(x, z) {
+    // гряды вытянуты под углом (ветер): сдвиг координат даёт асимметрию
+    const w = fbm(x * 0.04 + z * 0.015, z * 0.04 - x * 0.015, 3);     // -1..1
+    const ridge = smoothstep(0.0, 0.42, w);                              // только гряды
+    const body = ridge * ridge * 0.75;
+    // рябь наката и мелкие заносы возле гряд
+    const rip = fbm(x * 0.21, z * 0.21, 2) * 0.09 * ridge;
+    // небольшие отдельные холмики заносов
+    const hump = smoothstep(0.35, 0.8, fbm(x * 0.09 + 3.1, z * 0.09 - 1.7, 2)) * 0.25;
+    return body + rip + hump;
+  }
+
   // ---- высота земли ---------------------------------------------------------
   // Одна функция для меша и для рейкастов колёс.
   heightAt(x, z) {
@@ -213,6 +226,11 @@ export class Road {
         * (0.06 + 0.06 * hash2(Math.floor(near.t * 900), 7));
       detail += berm * smoothstep(half - 0.4, half + 0.2, d);
     }
+    // сугробы и заносы вне дороги: неровные гряды, сильнее в лесу, у дороги
+    // плавно сходят на нет (к проезжей их нет совсем)
+    const zn = this.zoneAt(near.t);
+    const driftW = (zn === 'forest' ? 1 : zn === 'mountain' ? 0.6 : 0.3) * smoothstep(half + 5, half + 20, d);
+    if (driftW > 0) detail += driftW * this._drift(x, z);
     // крен обочины в горах
     if (this.zoneAt(near.t) === 'mountain') detail += near.d * 0.02 * nearW;
 
