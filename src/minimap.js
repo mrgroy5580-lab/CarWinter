@@ -72,6 +72,19 @@ export class Minimap {
       ctx.stroke();
     };
     drawRing('rgba(160,180,205,0.85)', 3.2);
+    // открытые сегменты (трасса и др.): по цепочке next(), без шва
+    ctx.strokeStyle = 'rgba(160,180,205,0.85)';
+    ctx.lineWidth = 3.2;
+    for (let i = N; i < road.total; i++) {
+      const j = road.next(i);
+      if (j === i) continue;
+      const [x1, y1] = toScreen(road.x[i], road.z[i]);
+      const [x2, y2] = toScreen(road.x[j], road.z[j]);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
 
     // мост
     if (road.bridge) {

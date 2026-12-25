@@ -14,9 +14,9 @@ import { picketFence, snowman } from './details.js';
 
 // масштаб из измерения исходников (миллиметры / сантиметры → метры)
 export const PROP_FILES = {
-  house1: { url: '/assets/houses/House1.gltf', scale: 1.0, len: 7.5 },
-  house2: { url: '/assets/houses/House2.gltf', scale: 0.001, len: 7.5 },
-  cabin: { url: '/assets/houses/wooden_cabin.glb', scale: 0.01, len: 5.5 },
+  house1: { url: '/assets/houses/House1.gltf', scale: 1.0, len: 11 },   // ~2.6× машины (LADA ~4.2 м)
+  house2: { url: '/assets/houses/House2.gltf', scale: 0.001, len: 11 },
+  cabin: { url: '/assets/houses/wooden_cabin.glb', scale: 0.01, len: 8 },
   bus: { url: '/assets/houses/bus_stop_low_poly.glb', scale: 1.0, len: 0 },
   fence: { url: '/assets/houses/fence.glb', scale: 1.0, len: 0 },
 };
@@ -161,9 +161,9 @@ export function placeVillage(road, group, models, ctx = {}) {
 
   // ряды домов: первый у дороги, дальше — задние ряды
   const rows = [
-    { d: hw + 8.5, step: 0.0085, skip: 0.22 },
-    { d: hw + 24, step: 0.0105, skip: 0.3 },
-    { d: hw + 40, step: 0.0125, skip: 0.4 },
+    { d: hw + 12, step: 0.0115, skip: 0.22 },
+    { d: hw + 30, step: 0.0135, skip: 0.3 },
+    { d: hw + 50, step: 0.015, skip: 0.4 },
   ];
   let houseCount = 0;
   rows.forEach((row, r) => {

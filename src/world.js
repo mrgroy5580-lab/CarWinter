@@ -467,27 +467,30 @@ export class World {
   // Белые кромки у края проезжей и пунктир по оси. Полоски лежат чуть выше
   // асфальта (polygonOffset), следуют рельефу.
   _roadMarkings() {
-    const road = this.road, N = road.n, hw = WORLD.roadHalfWidth;
+    // кольцо и открытые сегменты; кромки — по полуширине сэмпла (трасса шире)
+    const road = this.road, N = road.total;
     const arc = this._arc();
     const pos = [];
     const pt = (k, o) => {
       const x = road.x[k] + road.tanZ[k] * o, z = road.z[k] - road.tanX[k] * o;
       return [x, road.heightAt(x, z) + 0.045, z];
     };
-    const strip = (off, w, on) => {
+    // offOf(i) — смещение линии у сэмпла i
+    const strip = (offOf, w, on) => {
       for (let i = 0; i < N; i++) {
-        const j = (i + 1) % N;
-        if (!on(i)) continue;
+        const j = road.next(i);
+        if (j === i || !on(i)) continue;
         // шов замкнутого кольца не соединяем
         if (Math.hypot(road.x[j] - road.x[i], road.z[j] - road.z[i]) > 20) continue;
-        const a = pt(i, off - w), b = pt(i, off + w), c = pt(j, off + w), d = pt(j, off - w);
+        const oi = offOf(i), oj = offOf(j);
+        const a = pt(i, oi - w), b = pt(i, oi + w), c = pt(j, oj + w), d = pt(j, oj - w);
         pos.push(...a, ...b, ...c, ...a, ...c, ...d);
       }
     };
-    strip(-(hw - 0.22), 0.09, () => true);
-    strip(hw - 0.22, 0.09, () => true);
-    // осевой пунктир: штрих 3 м, пробел 6 м
-    strip(0, 0.07, (i) => arc[i] % 9 < 3);
+    strip((i) => -(road.halfW[i] - 0.22), 0.09, () => true);
+    strip((i) => road.halfW[i] - 0.22, 0.09, () => true);
+    // осевой пунктир: штрих 3 м, пробел 6 м (только кольцо, у трассы — сплошной не рисуем)
+    strip(() => 0, 0.07, (i) => i < road.n && arc[i] % 9 < 3);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
